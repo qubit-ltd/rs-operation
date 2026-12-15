@@ -589,13 +589,15 @@ mod cleanup_limit_tests {
                 active.fetch_sub(1, Ordering::SeqCst);
             });
         }
-        for _ in 0..1000 {
-            if active.load(Ordering::SeqCst) == 0 && peak.load(Ordering::SeqCst) == 2 {
-                break;
-            }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while peak.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
             std::thread::yield_now();
         }
-        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            2,
+            "both cleanup workers should run concurrently before the deadline"
+        );
         port.finish_shutdown();
     }
 
