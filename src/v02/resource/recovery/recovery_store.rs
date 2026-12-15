@@ -434,7 +434,8 @@ impl RecoveryStore {
                 .filter_map(|id| state.groups.remove(&id))
                 .collect::<Vec<_>>()
         };
-        // The last group reference may run arbitrary payload/action destructors.
+        // The last group reference may run arbitrary payload/action
+        // destructors.
         drop(removed);
     }
 }
