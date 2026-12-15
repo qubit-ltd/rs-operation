@@ -3,6 +3,11 @@ error[E0432]: unresolved import `qubit_operation::ResourceUse`
   |
 9 | use qubit_operation::ResourceUse;
   |     ^^^^^^^^^^^^^^^^^-----------
-  |     |                |
-  |     |                help: a similar name exists in the module: `ResourceId`
-  |     no `ResourceUse` in the root
+  |                      |
+  |                      no `ResourceUse` in the root
+  |
+help: a similar name exists in the module
+  |
+9 - use qubit_operation::ResourceUse;
+9 + use qubit_operation::ResourceId;
+  |

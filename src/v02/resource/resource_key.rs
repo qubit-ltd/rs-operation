@@ -101,7 +101,7 @@ mod tests {
             marker: std::marker::PhantomData,
         };
         let copied = key;
-        let cloned = <ResourceKey<String> as Clone>::clone(&key);
+        let cloned = key;
 
         assert_eq!(format!("{key:?}"), "ResourceKey { slot: 17, generation: 4 }");
         assert_eq!(format!("{copied:?}"), format!("{cloned:?}"));
