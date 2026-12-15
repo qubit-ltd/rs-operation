@@ -504,6 +504,65 @@ fn test_panicking_cleanup_future_is_published_as_unconfirmed_recovery() {
     assert_eq!(recovery.snapshot().phase, RecoveryPhase::Unconfirmed);
 }
 
+struct ReadyWithPanickingDrop(bool);
+
+impl Future for ReadyWithPanickingDrop {
+    type Output = CleanupOutcome<usize>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        _context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        self.0 = true;
+        std::task::Poll::Ready(CleanupOutcome::Released)
+    }
+}
+
+impl Drop for ReadyWithPanickingDrop {
+    fn drop(&mut self) {
+        if self.0 {
+            panic!("cleanup future destructor panicked after release outcome");
+        }
+    }
+}
+
+struct PanickingFutureDropCleanup;
+
+impl AsyncCleanup<usize> for PanickingFutureDropCleanup {
+    fn cleanup(self: Arc<Self>, _resource: usize, _context: CleanupContext) -> CleanupFuture<usize> {
+        Box::pin(ReadyWithPanickingDrop(false))
+    }
+}
+
+#[test]
+fn test_async_cleanup_future_drop_panic_retains_capacity_and_shutdown_completes() {
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let completion = manager
+        .run_and_settle(OperationOptions::default(), move |scope| {
+            let resources = scope.resource_scope(ResourceScopeOptions { capacity: 1 }).unwrap();
+            let resource = resources
+                .manage_with(23usize, Arc::new(PanickingFutureDropCleanup))
+                .unwrap();
+            drop(resource);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+
+    assert_eq!(
+        completion.settlement.status,
+        qubit_operation::SettlementStatus::RecoveryRequired
+    );
+    assert_eq!(completion.settlement.recovery_count, 1);
+    let recovery = completion.settlement.recoveries[0].clone();
+    assert_eq!(recovery.snapshot().phase, RecoveryPhase::Unconfirmed);
+    let shutdown = manager.request_shutdown(ShutdownMode::Drain);
+    assert_eq!(shutdown.snapshot().recovery_groups, 1);
+    let store = RecoveryStore::new(RecoveryStoreOptions::default()).unwrap();
+    recovery.transfer_to(&store).unwrap();
+    let report = shutdown.wait().unwrap();
+    assert_eq!(report.snapshot.recovery_groups, 0);
+}
+
 #[test]
 fn test_recovery_blocks_shutdown_until_signed_transfer() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
