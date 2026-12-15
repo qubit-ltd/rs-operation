@@ -217,16 +217,12 @@ impl RecoveryCore {
     /// Returns an error if a retry is running, the group is resolved, required
     /// execution capacity is unavailable, or no retry action is available.
     pub(crate) fn try_retry(self: &Arc<Self>) -> Result<RecoveryAttempt, crate::v02::report::RetryError> {
-        let route = {
+        let (store_owned, route) = {
             let state = lock(&self.state);
-            if state.phase == RecoveryPhase::Transferred {
-                lock(&self.retry_route).clone()
-            } else {
-                None
-            }
+            (state.store_owned, lock(&self.retry_route).clone())
         };
-        if let Some(route) = route {
-            return route(self.id);
+        if store_owned {
+            return route.ok_or(crate::v02::report::RetryError::ExecutorUnavailable)?(self.id);
         }
         self.try_retry_with_executor(false, lock(&self.executor).clone())
     }

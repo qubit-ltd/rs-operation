@@ -53,6 +53,7 @@ mod tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
+    use std::sync::Barrier;
     use std::sync::Mutex;
     use std::task::Context;
     use std::task::Poll;
@@ -118,6 +119,39 @@ mod tests {
     struct FailOnce {
         calls: Atomic<usize>,
         resource_id: ResourceId,
+    }
+
+    struct FailTwice {
+        calls: Atomic<usize>,
+        resource_id: ResourceId,
+    }
+
+    struct BarrierAction(Arc<Barrier>);
+    impl RecoveryAction for BarrierAction {
+        fn retry(
+            &self,
+            _payload: Arc<dyn std::any::Any + Send + Sync>,
+        ) -> Pin<Box<dyn Future<Output = Result<(), CleanupFailure>> + Send + 'static>> {
+            let barrier = Arc::clone(&self.0);
+            Box::pin(async move {
+                barrier.wait();
+                Ok(())
+            })
+        }
+    }
+    impl RecoveryAction for FailTwice {
+        fn retry(
+            &self,
+            _payload: Arc<dyn std::any::Any + Send + Sync>,
+        ) -> Pin<Box<dyn Future<Output = Result<(), CleanupFailure>> + Send + 'static>> {
+            self.calls.seq_cst().fetch_add(1_usize);
+            Box::pin(std::future::ready(Err(CleanupFailure {
+                resource_id: self.resource_id,
+                stage: CleanupStage::Drop,
+                summary: DiagnosticSummary::new("temporary failure"),
+                source: None,
+            })))
+        }
     }
     impl RecoveryAction for FailOnce {
         fn retry(
@@ -610,6 +644,101 @@ mod tests {
         let store = super::RecoveryStore::new(super::RecoveryStoreOptions::default()).unwrap();
         handle.transfer_to(&store).unwrap();
         drop(store);
+        assert!(matches!(
+            handle.try_retry(),
+            Err(crate::v02::report::RetryError::ExecutorUnavailable)
+        ));
+    }
+
+    #[test]
+    fn test_store_cleanup_concurrency_one_and_closed_admission_priority() {
+        let handle = super::RecoveryHandle::new(group());
+        let store = super::RecoveryStore::new(RecoveryStoreOptions {
+            cleanup_concurrency: 1,
+            ..RecoveryStoreOptions::default()
+        })
+        .unwrap();
+        handle.transfer_to(&store).unwrap();
+        let second = super::RecoveryHandle::new(group());
+        second.transfer_to(&store).unwrap();
+        let third = super::RecoveryHandle::new(group());
+        third.transfer_to(&store).unwrap();
+        let first = handle.try_retry().unwrap();
+        assert!(matches!(
+            second.try_retry(),
+            Err(crate::v02::report::RetryError::NoCapacity)
+        ));
+
+        store.executor.close_admission();
+        assert!(matches!(
+            third.try_retry(),
+            Err(crate::v02::report::RetryError::ExecutorUnavailable)
+        ));
+        drop(first);
+    }
+
+    #[test]
+    fn test_store_cleanup_concurrency_above_four_runs_all_workers() {
+        const CONCURRENCY: usize = 6;
+        let barrier = Arc::new(Barrier::new(CONCURRENCY));
+        let store = super::RecoveryStore::new(RecoveryStoreOptions {
+            cleanup_concurrency: CONCURRENCY,
+            ..RecoveryStoreOptions::default()
+        })
+        .unwrap();
+        let handles: Vec<_> = (0..CONCURRENCY)
+            .map(|index| {
+                let manager = ManagerId::new_unique();
+                let id = ResourceId::new(manager, 93, index as u64);
+                let core = Arc::new(RecoveryCore::new(
+                    vec![id],
+                    Arc::new(()),
+                    Arc::new(BarrierAction(Arc::clone(&barrier))),
+                ));
+                let handle = super::RecoveryHandle::new(core);
+                handle.transfer_to(&store).unwrap();
+                handle
+            })
+            .collect();
+        let waiters: Vec<_> = handles
+            .into_iter()
+            .map(|handle| {
+                let attempt = handle.try_retry().unwrap();
+                std::thread::spawn(move || attempt.wait().unwrap())
+            })
+            .collect();
+
+        for waiter in waiters {
+            assert_eq!(waiter.join().unwrap().recovery.phase, RecoveryPhase::Resolved);
+        }
+        assert!(super::block_on(store.request_shutdown().wait_async()).is_ok());
+    }
+
+    #[test]
+    fn test_failed_store_retry_after_store_drop_reports_executor_unavailable() {
+        let manager = ManagerId::new_unique();
+        let resource_id = ResourceId::new(manager, 92, 1);
+        let group = Arc::new(RecoveryCore::new(
+            vec![resource_id],
+            Arc::new(()),
+            Arc::new(FailTwice {
+                calls: Atomic::<usize>::new(0),
+                resource_id,
+            }),
+        ));
+        let handle = super::RecoveryHandle::new(group);
+        assert_eq!(
+            handle.try_retry().unwrap().wait().unwrap().recovery.phase,
+            RecoveryPhase::Pending
+        );
+        let store = super::RecoveryStore::new(super::RecoveryStoreOptions::default()).unwrap();
+        handle.transfer_to(&store).unwrap();
+
+        let report = handle.try_retry().unwrap().wait().unwrap();
+        assert_eq!(report.recovery.phase, RecoveryPhase::Pending);
+        assert_eq!(handle.snapshot().phase, RecoveryPhase::Pending);
+        drop(store);
+
         assert!(matches!(
             handle.try_retry(),
             Err(crate::v02::report::RetryError::ExecutorUnavailable)

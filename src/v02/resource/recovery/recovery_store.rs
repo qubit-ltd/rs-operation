@@ -118,15 +118,26 @@ impl RecoveryStore {
                 field: "cleanup_executor",
             });
         }
+        let cleanup_concurrency = options.cleanup_concurrency.max(1);
+        let cleanup_blocking_options = crate::v02::report::ThreadPoolExecutorOptions {
+            worker_count: options.cleanup_executor.worker_count.min(cleanup_concurrency).max(1),
+            queue_capacity: options.cleanup_executor.queue_capacity.min(cleanup_concurrency).max(1),
+        };
+        let cleanup_async_options = crate::v02::report::PortableExecutorOptions {
+            worker_count: cleanup_concurrency,
+            task_capacity: cleanup_concurrency,
+            ..crate::v02::report::PortableExecutorOptions::default()
+        };
         let executor = Arc::new(
-            crate::v02::executor::CleanupExecutor::new(
-                options.cleanup_executor,
-                crate::v02::report::PortableExecutorOptions::default(),
+            crate::v02::executor::CleanupExecutor::new_with_concurrency(
+                cleanup_blocking_options,
+                cleanup_async_options,
+                cleanup_concurrency,
             )
             .map_err(|_| RecoveryStoreCreateError::ExecutorUnavailable)?,
         );
         let workers = executor
-            .start_async_workers(options.cleanup_concurrency, "qubit-operation-recovery")
+            .start_async_workers(cleanup_concurrency, "qubit-operation-recovery")
             .map_err(|_| RecoveryStoreCreateError::ExecutorUnavailable)?;
         Ok(Self::from_parts(
             options.group_capacity,
@@ -153,12 +164,17 @@ impl RecoveryStore {
             return None;
         }
         let executor = Arc::new(
-            crate::v02::executor::CleanupExecutor::new(
+            crate::v02::executor::CleanupExecutor::new_with_concurrency(
                 crate::v02::report::ThreadPoolExecutorOptions {
                     worker_count: 1,
-                    queue_capacity: 8,
+                    queue_capacity: 1,
                 },
-                crate::v02::report::PortableExecutorOptions::default(),
+                crate::v02::report::PortableExecutorOptions {
+                    worker_count: 1,
+                    task_capacity: 1,
+                    ..crate::v02::report::PortableExecutorOptions::default()
+                },
+                1,
             )
             .ok()?,
         );
@@ -377,12 +393,15 @@ impl RecoveryStore {
             return Err((RecoveryStoreError::InvalidGroup, group));
         }
         state.groups.reserve(1);
-        *lock(&group.executor) = Some(Arc::clone(&self.executor));
+        *lock(&group.executor) = None;
         let weak_state = Arc::downgrade(&self.state);
-        let executor = Arc::clone(&self.executor);
+        let executor = Arc::downgrade(&self.executor);
         let weak_group = Arc::downgrade(&group);
         *lock(&group.retry_route) = Some(Arc::new(move |id| {
             let state = weak_state
+                .upgrade()
+                .ok_or(crate::v02::report::RetryError::ExecutorUnavailable)?;
+            let executor = executor
                 .upgrade()
                 .ok_or(crate::v02::report::RetryError::ExecutorUnavailable)?;
             let group = match lock(&state).groups.get(&id).cloned() {
@@ -395,7 +414,7 @@ impl RecoveryStore {
                 }
                 None => return Err(crate::v02::report::RetryError::ExecutorUnavailable),
             };
-            group.try_retry_with_executor(true, Some(Arc::clone(&executor)))
+            group.try_retry_with_executor(true, Some(executor))
         }));
         state.groups.insert(group.id(), Arc::clone(&group));
         let nonce = next_transfer_nonce();
