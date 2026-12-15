@@ -20,6 +20,7 @@ mod scope_state;
 mod start_state;
 mod sync;
 
+pub(crate) use execution_context::contains_operation;
 pub(crate) use execution_context::is_waiting_on_group;
 pub(crate) use execution_context::is_waiting_on_manager;
 pub(crate) use execution_context_future::ExecutionContextFuture;

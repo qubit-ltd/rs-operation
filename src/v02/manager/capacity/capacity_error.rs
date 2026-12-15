@@ -37,6 +37,17 @@ impl fmt::Display for CapacityError {
 
 impl Error for CapacityError {}
 
+impl CapacityError {
+    /// Reports whether the waiter pool quota was exhausted.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this error identifies the manager admission-waiter pool.
+    pub(crate) fn is_admission_waiter_quota(&self) -> bool {
+        self.resource == ResourceLabel::Manager(super::ManagerCapacity::AdmissionWaiters)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::CapacityError;

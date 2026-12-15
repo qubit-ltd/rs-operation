@@ -48,6 +48,19 @@ pub(crate) fn is_waiting_on_manager(manager: &Arc<ManagerCore>) -> bool {
     })
 }
 
+/// Reports whether the active execution stack contains the given operation.
+///
+/// # Parameters
+///
+/// - `operation`: Operation identity to search for in the active stack.
+///
+/// # Returns
+///
+/// `true` when the current thread is executing that operation.
+pub(crate) fn contains_operation(operation: OperationId) -> bool {
+    EXECUTION_CONTEXTS.with(|contexts| contexts.borrow().iter().any(|context| context.operation == operation))
+}
+
 /// Reports whether the active operation belongs to the given group.
 ///
 /// # Parameters

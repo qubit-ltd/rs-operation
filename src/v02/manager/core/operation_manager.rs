@@ -411,6 +411,9 @@ impl OperationManager {
                     if reason != AdmissionError::Busy {
                         return Err(SubmitError::new(reason, original));
                     }
+                    if self.core.is_sync_worker() {
+                        return Err(SubmitError::new(AdmissionError::WouldDeadlock, original));
+                    }
                     if let Err(reason) = block_on(self.core.wait_for_retry_capacity(
                         &self.target,
                         ExecutionKind::Sync,
@@ -639,7 +642,14 @@ impl OperationManager {
                 return Err(SubmitError::new(reason, body));
             }
         };
-        let operation = OperationCore::new(id);
+        let manager = Arc::downgrade(&self.core);
+        let blocking_worker = Arc::new(move || {
+            crate::v02::scope::contains_operation(id)
+                || manager
+                    .upgrade()
+                    .is_some_and(|manager| manager.sync_worker_count() == 1 && manager.is_sync_worker())
+        });
+        let operation = OperationCore::new_with_observers(id, scope.context().clock_source(), blocking_worker);
         scope.bind_operation_core(&operation);
         let slot = Arc::new(OutcomeSlot::new(Arc::clone(&operation)));
         let lease = Arc::clone(&reservation.lifecycle);

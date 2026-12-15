@@ -85,7 +85,7 @@ fn test_async_executor_full_waits_for_executor_capacity() {
         .unwrap();
     started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-    let mut waiting = Box::pin(async_manager.submit(OperationOptions::default(), |_| async { Ok::<_, ()>(()) }));
+    let mut waiting = std::pin::pin!(async_manager.submit(OperationOptions::default(), |_| async { Ok::<_, ()>(()) }));
     let mut context = Context::from_waker(std::task::Waker::noop());
     assert!(matches!(waiting.as_mut().poll(&mut context), std::task::Poll::Pending));
 
@@ -96,6 +96,55 @@ fn test_async_executor_full_waits_for_executor_capacity() {
         block_on(held.wait_outcome()).unwrap(),
         OperationOutcome::Succeeded(())
     ));
+}
+
+#[test]
+fn test_saturated_admission_waiters_report_capacity_exceeded_and_return_body() {
+    let manager = OperationManager::new(ManagerOptions {
+        limits: qubit_operation::ManagerLimits {
+            admission_waiters: 1,
+            ..qubit_operation::ManagerLimits::default()
+        },
+        async_executor: PortableExecutorOptions {
+            worker_count: 1,
+            task_capacity: 1,
+            ..PortableExecutorOptions::default()
+        },
+        ..ManagerOptions::default()
+    })
+    .unwrap();
+    let async_manager = manager.as_async();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let _held = async_manager
+        .try_submit(OperationOptions::default(), move |_| async move {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let mut waiting = std::pin::pin!(async_manager.submit(OperationOptions::default(), |_| async { Ok::<_, ()>(()) }));
+    let mut context = Context::from_waker(std::task::Waker::noop());
+    assert!(matches!(waiting.as_mut().poll(&mut context), Poll::Pending));
+    let marker = std::sync::Arc::new(());
+    let marker_in_body = std::sync::Arc::clone(&marker);
+    let mut second = std::pin::pin!(async_manager.submit(OperationOptions::default(), move |_| async move {
+        let _marker = marker_in_body;
+        Ok::<_, ()>(())
+    }));
+    let error = match second.as_mut().poll(&mut context) {
+        Poll::Ready(Err(error)) => error,
+        Poll::Pending => panic!("full waiter pool must reject submission"),
+        Poll::Ready(Ok(_)) => panic!("full async executor must reject submission"),
+    };
+    let (reason, returned_body) = error.into_parts();
+    assert_eq!(reason, AdmissionError::CapacityExceeded);
+    assert_eq!(std::sync::Arc::strong_count(&marker), 2);
+    drop(returned_body);
+    drop(marker);
+    release_tx.send(()).unwrap();
 }
 
 #[test]

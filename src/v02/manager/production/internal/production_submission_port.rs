@@ -256,6 +256,16 @@ impl Drop for ProductionSubmissionPort {
 }
 
 impl SubmissionPort for ProductionSubmissionPort {
+    /// Reports whether the caller is a worker of this manager's sync pool.
+    fn is_sync_worker(&self) -> bool {
+        self.sync.is_current_worker()
+    }
+
+    /// Returns the configured number of workers in the sync pool.
+    fn sync_worker_count(&self) -> usize {
+        self.sync.worker_count()
+    }
+
     /// Reserves lifecycle, executor, scope-capacity, and cleanup resources for
     /// an operation.
     ///
@@ -391,7 +401,11 @@ impl SubmissionPort for ProductionSubmissionPort {
                     return request.await.map(|_| ()).map_err(|_| AdmissionError::Busy);
                 }
             }),
-            Err(_) => Box::pin(std::future::ready(Err(AdmissionError::Busy))),
+            Err(error) => Box::pin(std::future::ready(Err(if error.is_admission_waiter_quota() {
+                AdmissionError::CapacityExceeded
+            } else {
+                AdmissionError::Busy
+            }))),
         }
     }
 

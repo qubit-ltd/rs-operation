@@ -22,6 +22,16 @@ use crate::v02::scope::ScopeCore;
 
 /// Capacity and execution boundary supplied by the production manager assembly.
 pub(crate) trait SubmissionPort: Send + Sync + 'static {
+    /// Reports whether the caller runs on this manager's synchronous worker.
+    fn is_sync_worker(&self) -> bool {
+        false
+    }
+
+    /// Returns this manager's configured synchronous worker count.
+    fn sync_worker_count(&self) -> usize {
+        usize::MAX
+    }
+
     /// Reserves executor, lifecycle, capacity, and resource state atomically.
     ///
     /// # Parameters
