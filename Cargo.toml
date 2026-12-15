@@ -2,7 +2,7 @@
 name = "qubit-operation"
 version = "0.3.2"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.100.1"
 authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-operation"
@@ -23,6 +23,7 @@ doctest = true
 default = []
 
 [dependencies]
+qubit-atomic = "^0.19.1"
 qubit-budget = "^0.10"
 
 [lints.rust]
