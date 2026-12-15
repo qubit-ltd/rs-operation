@@ -792,6 +792,41 @@ mod tests {
     }
 
     #[test]
+    fn test_cleanup_concurrency_rejection_does_not_notify_capacity() {
+        let executor = CleanupExecutor::new_with_concurrency(
+            options(1, 1),
+            PortableExecutorOptions {
+                worker_count: 1,
+                task_capacity: 2,
+                ..PortableExecutorOptions::default()
+            },
+            1,
+        )
+        .unwrap();
+        let notifications = Arc::new(Atomic::<usize>::new(0));
+        let observed = Arc::clone(&notifications);
+        executor.set_capacity_callback(Arc::new(move || {
+            observed.seq_cst().fetch_add(1_usize);
+        }));
+
+        let occupied = executor.reserve_drop().unwrap();
+        for _ in 0..3 {
+            assert!(matches!(executor.reserve_drop(), Err(ExecutorError::Full)));
+            assert!(matches!(executor.reserve_async(), Err(ExecutorError::Full)));
+            assert_eq!(notifications.load_seq_cst(), 0);
+        }
+
+        executor.close_admission();
+        assert!(matches!(executor.reserve_drop(), Err(ExecutorError::Closed)));
+        assert!(matches!(executor.reserve_async(), Err(ExecutorError::Closed)));
+        assert_eq!(notifications.load_seq_cst(), 0);
+
+        drop(occupied);
+        assert!(notifications.load_seq_cst() > 0);
+        executor.shutdown().wait().unwrap();
+    }
+
+    #[test]
     fn test_dropped_public_handle_does_not_join() {
         let pool = ThreadPoolExecutor::new(options(1, 1)).unwrap();
         let gate = Arc::new(Gate::new());

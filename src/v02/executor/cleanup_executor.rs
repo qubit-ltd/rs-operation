@@ -89,7 +89,13 @@ impl CleanupExecutor {
     /// Reserves bounded capacity before removing a resource owner.
     pub(crate) fn reserve_drop(&self) -> Result<CleanupPermit, ExecutorError> {
         let permit = self.blocking.reserve()?;
-        let concurrency = self.concurrency.try_acquire()?;
+        let concurrency = match self.concurrency.try_acquire() {
+            Ok(concurrency) => concurrency,
+            Err(error) => {
+                permit.cancel_without_notify();
+                return Err(error);
+            }
+        };
         Ok(CleanupPermit {
             permit,
             concurrency: Some(concurrency),
@@ -99,7 +105,13 @@ impl CleanupExecutor {
     /// Reserves a slot for asynchronous cleanup without polling user code.
     pub(crate) fn reserve_async(&self) -> Result<CleanupAsyncPermit, ExecutorError> {
         let executor = self.asynchronous.reserve()?;
-        let concurrency: CleanupConcurrencyPermit = self.concurrency.try_acquire()?;
+        let concurrency: CleanupConcurrencyPermit = match self.concurrency.try_acquire() {
+            Ok(concurrency) => concurrency,
+            Err(error) => {
+                executor.cancel_without_notify();
+                return Err(error);
+            }
+        };
         Ok(CleanupAsyncPermit {
             executor,
             concurrency: Some(concurrency),

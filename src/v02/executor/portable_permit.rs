@@ -26,6 +26,15 @@ pub(crate) struct PortablePermit {
 }
 
 impl PortablePermit {
+    /// Returns an unused reservation without notifying the external capacity observer.
+    pub(in crate::v02::executor) fn cancel_without_notify(mut self) {
+        self.active = false;
+        let mut state = lock(&self.inner.state);
+        state.tasks -= 1;
+        drop(state);
+        self.inner.ready_available.notify_all();
+    }
+
     /// Submits a future using the capacity held by this permit.
     ///
     /// A reservation remains valid if admission closes after it was acquired.
