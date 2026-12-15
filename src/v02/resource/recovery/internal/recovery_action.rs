@@ -27,4 +27,8 @@ pub(crate) trait RecoveryAction: Send + Sync + 'static {
     /// A future that resolves to `Ok(())` after confirmed cleanup or to the
     /// cleanup failure when ownership remains unresolved.
     fn retry(&self, payload: RecoveryPayload) -> RecoveryFuture;
+
+    /// Releases resources that may be discarded only after cleanup is
+    /// confirmed.
+    fn confirmed(&self) {}
 }

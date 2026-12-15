@@ -65,15 +65,17 @@ impl<T: Send + Sync + 'static> RecoveryAction for AsyncRecoveryAction<T> {
                 crate::v02::context::CleanupContext::new(Default::default()).expect("empty cleanup context is valid");
             match Arc::clone(&owner.policy).cleanup(resource, context).await {
                 crate::v02::resource::cleanup::CleanupOutcome::Released
-                | crate::v02::resource::cleanup::CleanupOutcome::Transferred(_) => {
-                    drop(lock(&owner.registration).take());
-                    Ok(())
-                }
+                | crate::v02::resource::cleanup::CleanupOutcome::Transferred(_) => Ok(()),
                 crate::v02::resource::cleanup::CleanupOutcome::Failed { failure, resource } => {
                     *lock(&owner.resource) = Some(resource);
                     Err(failure)
                 }
             }
         })
+    }
+
+    /// Releases capacity registration after the recovery core confirms success.
+    fn confirmed(&self) {
+        drop(lock(&self.0.registration).take());
     }
 }

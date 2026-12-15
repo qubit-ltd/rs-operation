@@ -245,9 +245,8 @@ impl RecoveryStore {
             .groups
             .get(&id)
             .cloned()
-            .ok_or(crate::v02::report::RetryError::AlreadyResolved)?;
-        group.restore_from_store()?;
-        group.try_retry()
+            .ok_or(crate::v02::report::RetryError::ExecutorUnavailable)?;
+        group.try_retry_with_executor(true, Some(Arc::clone(&self.executor)))
     }
 
     /// Prevents this store from accepting additional recovery groups.
@@ -364,25 +363,39 @@ impl RecoveryStore {
         if active_resources.saturating_add(members) > self.resource_capacity {
             return Err((RecoveryStoreError::ResourceCapacity, group));
         }
-        if state.groups.contains_key(&group.id()) || !group.mark_transferred() {
+        if state.groups.contains_key(&group.id()) {
             return Err((RecoveryStoreError::AlreadyTransferred, group));
+        }
+        if group.is_store_owned() {
+            return Err((RecoveryStoreError::AlreadyTransferred, group));
+        }
+        let phase = group.snapshot().phase;
+        if phase == crate::v02::report::RecoveryPhase::Running || phase == crate::v02::report::RecoveryPhase::Resolved {
+            return Err((RecoveryStoreError::InvalidGroup, group));
+        }
+        if !group.mark_transferred() {
+            return Err((RecoveryStoreError::InvalidGroup, group));
         }
         state.groups.reserve(1);
         *lock(&group.executor) = Some(Arc::clone(&self.executor));
         let weak_state = Arc::downgrade(&self.state);
         let executor = Arc::clone(&self.executor);
+        let weak_group = Arc::downgrade(&group);
         *lock(&group.retry_route) = Some(Arc::new(move |id| {
             let state = weak_state
                 .upgrade()
-                .ok_or(crate::v02::report::RetryError::AlreadyResolved)?;
-            let group = lock(&state)
-                .groups
-                .get(&id)
-                .cloned()
-                .ok_or(crate::v02::report::RetryError::AlreadyResolved)?;
-            group.restore_from_store()?;
-            *lock(&group.executor) = Some(Arc::clone(&executor));
-            group.try_retry()
+                .ok_or(crate::v02::report::RetryError::ExecutorUnavailable)?;
+            let group = match lock(&state).groups.get(&id).cloned() {
+                Some(group) => group,
+                None if weak_group
+                    .upgrade()
+                    .is_some_and(|group| group.snapshot().phase == crate::v02::report::RecoveryPhase::Resolved) =>
+                {
+                    return Err(crate::v02::report::RetryError::AlreadyResolved);
+                }
+                None => return Err(crate::v02::report::RetryError::ExecutorUnavailable),
+            };
+            group.try_retry_with_executor(true, Some(Arc::clone(&executor)))
         }));
         state.groups.insert(group.id(), Arc::clone(&group));
         let nonce = next_transfer_nonce();

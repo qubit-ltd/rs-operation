@@ -562,6 +562,10 @@ fn test_panicking_cleanup_future_is_published_as_unconfirmed_recovery() {
         .expect("retry cleanup should have started");
     drop(wait);
     assert_eq!(recovery.snapshot().phase, RecoveryPhase::Unconfirmed);
+    assert!(matches!(
+        recovery.try_retry(),
+        Err(qubit_operation::RetryError::ExecutorUnavailable)
+    ));
 }
 
 struct ReadyWithPanickingDrop(bool);

@@ -143,6 +143,11 @@ impl RecoveryRun {
             Self::drop_finalization_value(result);
         }
         self.release_run_references();
+        if resolved {
+            if let Some(action) = released_action.as_ref() {
+                action.confirmed();
+            }
+        }
         if let Some(payload) = released_payload {
             Self::drop_finalization_value(payload);
         }
@@ -175,11 +180,18 @@ impl Drop for RecoveryRun {
         if self.completed {
             return;
         }
-        {
+        let changed = {
             let mut state = lock(&self.core.state);
             if state.phase == RecoveryPhase::Running && state.generation == self.generation {
                 state.phase = RecoveryPhase::Unconfirmed;
+                state.retry_disabled = true;
+                true
+            } else {
+                false
             }
+        };
+        if changed {
+            self.core.notify_terminal(false);
         }
         self.release_run_references();
     }
