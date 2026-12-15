@@ -6,6 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::error::Error;
+use std::fmt;
+
 /// Reason a resource lookup could not produce a reference.
 ///
 /// # Examples
@@ -34,3 +37,23 @@ pub enum ResourceLookupError {
     /// The key generation no longer matches the resource slot.
     StaleKey,
 }
+
+/// Formats this public error for display.
+impl fmt::Display for ResourceLookupError {
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::ScopeEnded => "resource scope has ended",
+            Self::Stopped => "resource scope has been stopped",
+            Self::WrongScope => "resource belongs to another scope",
+            Self::StaleKey => "resource key is stale",
+        })
+    }
+}
+
+/// Implements the standard error trait.
+impl Error for ResourceLookupError {}

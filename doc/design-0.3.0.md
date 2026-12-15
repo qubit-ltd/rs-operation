@@ -110,7 +110,7 @@ These dimensions coexist: a result can be consumed and execution finished while 
 
 An ordinary parent's business outcome becomes ready after its body finishes and every Required child has an outcome. Optional children do not block this required-outcome gate. They still participate in settlement and are not detached.
 
-Ordinary result resolution checks the first required-child failure, then context stop, then the body's Ok/Err. Any non-success required-child summary can produce ChildFailed, including stop, panic, and execution failure. Catching a child error in the parent body and returning Ok therefore does not erase a recorded required failure. External typed outcomes are likewise subject to required-child and context-stop resolution.
+Final outcome resolution uses the same priority for sync and async operations: Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded. Required-child failure and stop are considered alongside the body result; a lower-priority result cannot overwrite a panic or execution failure. Any non-success required-child summary can produce ChildFailed, including stop, panic, and execution failure. Catching a child error in the parent body and returning Ok therefore does not erase a recorded required failure. External typed outcomes are likewise subject to required-child and context-stop resolution.
 
 Parent settlement waits for more: body completion, the required child lifecycle facts of outcome/release/settlement, attached resource-scope completion, and applicable external domain evidence. Child input release cannot substitute for child settlement, and a child outcome cannot substitute for input release.
 
@@ -337,7 +337,7 @@ EffectRecord stores application claims, with Known/Unknown certainty. It does no
 
 ### 11.3 Shutdown snapshot accounting
 
-ShutdownSnapshot helps locate outstanding responsibility; field names are not exact counts of every underlying object. Current production service_resources counts service resource scopes, while unconfirmed_users comes from Unconfirmed recovery records rather than all ResourceRef instances. Combine these diagnostics with operation, resource, and recovery snapshots.
+ShutdownHandle and AsyncShutdownHandle expose an aggregated ShutdownSnapshot; ManagerSnapshot and ResourceScopeSnapshot are public data types without direct manager/resource-scope snapshot getters in this release. SettlementReport and ResourceScopeReport carry the corresponding settlement evidence. ShutdownSnapshot helps locate outstanding responsibility; field names are not exact counts of every underlying object. Current production service_resources counts service resource scopes, while unconfirmed_users comes from Unconfirmed recovery records rather than all ResourceRef instances. Combine these diagnostics with operation, resource, and recovery snapshots.
 
 ## 12. Shutdown protocol
 

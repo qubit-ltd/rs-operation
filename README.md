@@ -13,7 +13,7 @@ Consider an upload service that hands a document to a background detector. The c
 
 ## Installation
 
-Requires Rust 1.94 or later; the crate uses the Rust 2024 edition. Add this to your application's `Cargo.toml`:
+Requires Rust <!-- rust-version -->1.100.1<!-- /rust-version --> or later; the crate uses the Rust 2024 edition. Add this to your application's `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -61,6 +61,8 @@ This fits upload pipelines, batch inspection, inference requests, and other serv
 
 ## What It Provides
 
+The public API also includes manager and resource snapshots, settlement reports, shutdown handles, recovery handles and stores, and external-operation adapters. Snapshot entry points follow their owners: shutdown handles provide `ShutdownSnapshot`, recovery handles provide `RecoverySnapshot`, and operation completion carries settlement and child reports.
+
 | Capability | Purpose |
 | --- | --- |
 | Sync and async managers | Admit and observe different execution styles through a shared coordinator. |
@@ -79,7 +81,7 @@ The crate does not supply MIME algorithms, ready-made file/command/provider adap
 - Integration: [Developer guide](doc/developer_guide-0.3.0.md) · [中文开发者手册](doc/developer_guide-0.3.0.zh_CN.md)
 - Rationale: [Design document](doc/design-0.3.0.md) · [中文设计文档](doc/design-0.3.0.zh_CN.md)
 - [API reference](https://docs.rs/qubit-operation) · [中文 README](README.zh_CN.md)
-- Runnable examples: [document inspection](examples/detect_file.rs), [parent/child capacity](examples/family_and_capacity.rs), [submission context](examples/submission_context.rs), [inference](examples/inference.rs)
+- Runnable examples: [document inspection](examples/detect_file.rs), [parent/child capacity](examples/family_and_capacity.rs), [submission context](examples/submission_context.rs), [inference](examples/inference.rs), [upload inspection service](examples/upload_inspection.rs)
 - External integration references: [complete simulated provider](doc/examples-0.3.0/provider_read.rs), [resource-valued outcomes](doc/examples-0.3.0/inference.rs). These compile as library targets and are not real provider adapters.
 
 ## Testing

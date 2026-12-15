@@ -6,7 +6,14 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-/// Counts of outstanding work and resources during manager shutdown.
+/// Point-in-time counts of outstanding work and resources during shutdown.
+///
+/// Obtain this snapshot from a [`ShutdownHandle`](crate::ShutdownHandle) or
+/// [`AsyncShutdownHandle`](crate::AsyncShutdownHandle). It aggregates shutdown
+/// diagnostics; it is not a direct getter for [`ManagerSnapshot`](crate::ManagerSnapshot),
+/// [`ResourceScopeSnapshot`](crate::ResourceScopeSnapshot), or
+/// [`ResourceScopeReport`](crate::ResourceScopeReport). Use the corresponding
+/// operation and settlement reports for those details.
 ///
 /// # Examples
 ///

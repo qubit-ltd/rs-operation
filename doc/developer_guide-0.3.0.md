@@ -29,7 +29,7 @@ Start with sections 2–5, then consult the resource, budget, external-task, and
 
 ## 2. Installation and application lifetime
 
-Use Rust 1.94 or later; Rust 2024 is recommended for the application:
+Use Rust <!-- rust-version -->1.100.1<!-- /rust-version --> or later; Rust 2024 is recommended for the application:
 
 ```toml
 [dependencies]
@@ -171,6 +171,8 @@ The handle is the unique typed receiver. `wait_outcome` or `try_take_outcome` re
 | --- | --- |
 | `Succeeded(T)` | Use the value and still inspect settlement. |
 | `Failed(E)` | Handle the business error and arrange settlement observation. |
+Sync and async paths use the same final outcome priority: Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded.
+
 | `ChildFailed` | Inspect the required-child summary and parent policy. |
 | `Stopped` | End the business flow according to the reason and keep tracking release. |
 | `Panicked` | Record the panic summary without assuming cleanup completed. |
@@ -538,7 +540,7 @@ Shutdown order should follow resource dependencies: stop new application request
 
 `request_shutdown(Drain)` closes new root admission but lets accepted open parent scopes submit descendants and finish. `Cancel` also requests stop for unfinished operations. Retain the shutdown handle and call its wait or timed-wait methods. Shutdown cannot forcibly stop providers or resolve recovery on the application's behalf.
 
-`ShutdownSnapshot` exposes active, queued, unconfirmed users, cleaning resources, recovery groups, and service resources as diagnostics. In the current implementation, service_resources counts service resource scopes and unconfirmed_users comes from Unconfirmed recovery records, not all ResourceRef instances. Combine it with scope and recovery snapshots. Both shutdown modes end service scopes owned by the manager. If requests have returned but shutdown is pending, inspect resource users and recovery rather than only business queues.
+`ShutdownHandle` and `AsyncShutdownHandle` expose an aggregated `ShutdownSnapshot` with active, queued, unconfirmed users, cleaning resources, recovery groups, and service resources. `ManagerSnapshot` and `ResourceScopeSnapshot` are public types but have no direct manager/resource-scope snapshot getter in this release; inspect operation and settlement reports for available evidence. In the current implementation, service_resources counts service resource scopes and unconfirmed_users comes from Unconfirmed recovery records, not all ResourceRef instances. Combine it with scope and recovery snapshots. Both shutdown modes end service scopes owned by the manager. If requests have returned but shutdown is pending, inspect resource users and recovery rather than only business queues.
 
 After a successful handoff to an independent store, the application must keep owning that store. Its `request_shutdown()` closes admission; waiting on the returned handle advances executor shutdown and join. It does not automatically retry every unresolved group. Advance or explicitly disposition unresolved recovery before completing recovery-service shutdown. Process exit is not release evidence.
 

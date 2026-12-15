@@ -23,7 +23,9 @@ use crate::v02::resource::recovery::RecoveryStoreError;
 /// Cloning a handle shares the same recovery state; it does not create an
 /// independent retry. Keep at least one handle or transfer the record to a
 /// [`RecoveryStore`] while cleanup remains unresolved. Handles are supplied in
-/// resource-scope and settlement reports.
+/// resource-scope and settlement reports. A handle exposes recovery-specific
+/// state through `snapshot()` and retry/transfer operations; it does not
+/// provide direct manager or resource-scope snapshots.
 ///
 /// # Examples
 ///

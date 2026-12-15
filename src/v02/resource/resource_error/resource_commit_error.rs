@@ -6,6 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::error::Error;
+use std::fmt;
+
 use super::super::ResourceReservation;
 use crate::v02::report::ResourceManageErrorKind;
 
@@ -100,3 +103,32 @@ impl<T> ResourceCommitError<T> {
         (self.reason, self.resource, self.reservation)
     }
 }
+
+/// Formats the rejection reason without exposing retained inputs.
+impl<T> fmt::Debug for ResourceCommitError<T> {
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResourceCommitError")
+            .field("reason", &self.reason)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Formats this public error for display.
+impl<T> fmt::Display for ResourceCommitError<T> {
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "resource commit failed: {:?}", self.reason)
+    }
+}
+
+/// Implements the standard error trait without constraining the payload.
+impl<T> Error for ResourceCommitError<T> {}

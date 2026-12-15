@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::error::Error;
 use std::fmt;
 
 use crate::v02::report::ResourceManageErrorKind;
@@ -104,12 +105,32 @@ impl<T, C> fmt::Debug for ManageWithError<T, C> {
     /// # Returns
     ///
     /// `Ok(())` after writing the reason, or a formatter error.
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ManageWithError")
             .field("kind", &self.kind)
             .finish_non_exhaustive()
     }
 }
+
+/// Formats this public error for display.
+impl<T, C> fmt::Display for ManageWithError<T, C> {
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "resource registration with cleanup failed: {:?}", self.kind)
+    }
+}
+
+/// Implements the standard error trait without constraining retained values.
+impl<T, C> Error for ManageWithError<T, C> {}
 
 #[cfg(test)]
 mod tests {
@@ -121,6 +142,16 @@ mod tests {
         let error = ManageWithError::new(ResourceManageErrorKind::CapacityExceeded, String::from("payload"), 23);
         assert_eq!(error.kind(), ResourceManageErrorKind::CapacityExceeded);
         assert_eq!(format!("{error:?}"), "ManageWithError { kind: CapacityExceeded, .. }");
+        assert_eq!(
+            error.to_string(),
+            "resource registration with cleanup failed: CapacityExceeded"
+        );
+        let standard_error: &dyn std::error::Error = &error;
+        assert_eq!(
+            standard_error.to_string(),
+            "resource registration with cleanup failed: CapacityExceeded"
+        );
+        assert!(standard_error.source().is_none());
         let (kind, resource, cleanup) = error.into_parts();
         assert_eq!(kind, ResourceManageErrorKind::CapacityExceeded);
         assert_eq!(resource, "payload");

@@ -143,10 +143,8 @@ impl RecoveryRun {
             Self::drop_finalization_value(result);
         }
         self.release_run_references();
-        if resolved {
-            if let Some(action) = released_action.as_ref() {
-                action.confirmed();
-            }
+        if resolved && let Some(action) = released_action.as_ref() {
+            action.confirmed();
         }
         if let Some(payload) = released_payload {
             Self::drop_finalization_value(payload);

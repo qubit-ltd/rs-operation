@@ -84,7 +84,9 @@ pub struct SettlementReport {
     pub recoveries_truncated: bool,
     /// Retained known or uncertain effect records.
     pub effects: Arc<[EffectRecord]>,
-    /// Total effect records accepted before truncation.
+    /// Total effect records observed before detail truncation, including
+    /// records that could not be retained. `effect_overflow` records the number
+    /// omitted because the configured effect capacity was full.
     pub effects_total: usize,
     /// Effect records that could not be retained because capacity was full.
     pub effect_overflow: usize,
@@ -101,7 +103,9 @@ impl SettlementReport {
     /// # Returns
     ///
     /// `true` when both this scope and any external domain report confirm all
-    /// resources released without transfer or recovery.
+    /// resources released without transfer or recovery in this scope and any
+    /// attached external settlement. Child settlements are not traversed;
+    /// inspect `children` recursively when making a tree-wide release decision.
     #[must_use]
     #[inline]
     pub fn all_released(&self) -> bool {

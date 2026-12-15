@@ -13,7 +13,7 @@
 
 ## 安装
 
-需要 Rust 1.94 或更高版本；crate 使用 Rust 2024 edition。在应用的 `Cargo.toml` 中添加：
+需要 Rust <!-- rust-version -->1.100.1<!-- /rust-version --> 或更高版本；crate 使用 Rust 2024 edition。在应用的 `Cargo.toml` 中添加：
 
 ```toml
 [dependencies]
@@ -61,6 +61,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## 核心能力
 
+公开 API 还包括 manager 与资源快照、结算报告、关闭 handle、恢复 handle/store 和外部操作适配器。快照入口由其所有者提供：关闭 handle 返回 `ShutdownSnapshot`，恢复 handle 返回 `RecoverySnapshot`，操作完成携带结算与子操作报告。
+
 | 能力 | 用途 |
 | --- | --- |
 | 同步与异步管理器 | 在共享协调器上接纳和观察不同执行方式的操作。 |
@@ -79,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - 开发接入：[中文开发者手册](doc/developer_guide-0.3.0.zh_CN.md) · [English developer guide](doc/developer_guide-0.3.0.md)
 - 设计原理：[中文设计文档](doc/design-0.3.0.zh_CN.md) · [English design](doc/design-0.3.0.md)
 - [API 文档](https://docs.rs/qubit-operation) · [English README](README.md)
-- 可运行示例：[文档检测](examples/detect_file.rs)、[父子操作与容量](examples/family_and_capacity.rs)、[提交上下文](examples/submission_context.rs)、[推理](examples/inference.rs)
+- 可运行示例：[文档检测](examples/detect_file.rs)、[父子操作与容量](examples/family_and_capacity.rs)、[提交上下文](examples/submission_context.rs)、[推理](examples/inference.rs)、[上传检查服务](examples/upload_inspection.rs)
 - 外部接入参考：[完整模拟 provider](doc/examples-0.3.0/provider_read.rs)、[资源型结果](doc/examples-0.3.0/inference.rs)。这两份是编译为 library target 的示例，不是真实 provider 适配器。
 
 ## 测试

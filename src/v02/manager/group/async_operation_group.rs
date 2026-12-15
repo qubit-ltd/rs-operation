@@ -198,7 +198,12 @@ impl AsyncOperationGroup {
         self.group.manager.as_async().submit(options, body).await
     }
 
-    /// Runs an async operation and returns after its outcome becomes available.
+    /// Runs an async operation in this group and returns its outcome when
+    /// available.
+    ///
+    /// A required child failure or stop request can affect the returned outcome
+    /// even when the body itself returns successfully. A panic is reported as
+    /// `Panicked` and execution failures as `ExecutionFailed`.
     ///
     /// # Type Parameters
     ///
@@ -220,7 +225,13 @@ impl AsyncOperationGroup {
     ///
     /// # Errors
     ///
-    /// Returns the original body if admission or operation setup fails.
+    /// Returns [`RunError::Submit`](crate::v02::report::RunError::Submit) if
+    /// admission fails, or `RunError::Outcome` / `RunError::Observation` if
+    /// observing the accepted operation fails.
+    ///
+    /// # Panics
+    ///
+    /// The operation's panic is captured and reported as `Panicked`.
     #[inline]
     pub async fn run<F, Fut, T, E>(
         &self,
@@ -236,7 +247,13 @@ impl AsyncOperationGroup {
         self.group.manager.as_async().run(options, body).await
     }
 
-    /// Runs an async operation and waits for both outcome and settlement.
+    /// Runs an async operation in this group and waits for outcome and
+    /// settlement.
+    ///
+    /// A required child failure, stop request, panic, or execution failure can
+    /// affect the outcome. Do not retain a resource reference in either the
+    /// success or error value if its release is required for settlement; doing
+    /// so can make this call wait on the caller's own reference.
     ///
     /// # Type Parameters
     ///
@@ -258,7 +275,14 @@ impl AsyncOperationGroup {
     ///
     /// # Errors
     ///
-    /// Returns the original body if admission or operation setup fails.
+    /// Returns [`RunError::Submit`](crate::v02::report::RunError::Submit) if
+    /// admission fails, or `RunError::Outcome` / `RunError::Observation` if
+    /// outcome or settlement observation fails.
+    ///
+    /// # Panics
+    ///
+    /// The operation's panic is reported in its outcome and does not unwind
+    /// through this method.
     #[inline]
     pub async fn run_and_settle<F, Fut, T, E>(
         &self,
@@ -297,7 +321,11 @@ impl AsyncOperationGroup {
         self.group.resource_scope(options)
     }
 
-    /// Requests shutdown for the shared manager and returns its async observer.
+    /// Requests shutdown for this group and returns its async observer.
+    ///
+    /// The request closes admission to this group and drains or requests
+    /// cancellation of its accepted operations. It does not shut down the
+    /// manager or other groups.
     ///
     /// # Parameters
     ///
@@ -306,7 +334,7 @@ impl AsyncOperationGroup {
     ///
     /// # Returns
     ///
-    /// A handle that observes completion of the global shutdown request.
+    /// A handle that observes completion of this group's shutdown request.
     #[must_use = "retain this handle to observe shutdown completion"]
     #[inline]
     pub fn request_shutdown(

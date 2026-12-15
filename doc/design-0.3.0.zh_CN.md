@@ -110,7 +110,7 @@ owner 和使用引用被有意分开：scope 结束关闭新登记与查找；�
 
 普通父操作的业务结果就绪要求父操作体已结束，且所有 Required 子操作都有 outcome。Optional 子操作不阻塞这一组必需结果门控；它们仍参与结算，不能视为 detached。
 
-普通结果解析先检查第一个必需子失败，其次检查上下文停止，再使用操作体的 Ok/Err。必需子任何非成功摘要均可形成 ChildFailed，包括停止、panic 和执行失败。因此父闭包捕获子错误并返回 Ok，也不能抹去已登记的必需失败。外部 typed outcome 同样受必需子失败和上下文停止约束。
+同步与异步操作采用统一终态优先级：Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded。解析同时考虑操作体结果、必需子失败和停止状态；低优先级结果不能覆盖 panic 或执行失败。必需子任何非成功摘要均可形成 ChildFailed，包括停止、panic 和执行失败。因此父闭包捕获子错误并返回 Ok，也不能抹去已登记的必需失败。外部 typed outcome 同样受必需子失败和上下文停止约束。
 
 父结算等待更多事实：操作体结束、子生命周期所需的 outcome/release/settlement 到齐、附属资源 scope 收尾，以及适用的外部领域报告。子输入已释放不能代替子结算；拿到子结果也不能代替输入释放。
 
@@ -337,7 +337,7 @@ EffectRecord 是应用报告的事实，Known/Unknown 表示确定性。它不�
 
 ### 11.3 关闭快照的口径
 
-ShutdownSnapshot 为定位未完成责任提供指标，不能把每个字段名直接解释为所有底层对象的精确数量。当前 production 中 service_resources 按服务资源 scope 计数，unconfirmed_users 来自 Unconfirmed 恢复记录，不是全部 ResourceRef 计数。诊断时应结合 operation/resource/recovery snapshot。
+ShutdownHandle 与 AsyncShutdownHandle 提供聚合 ShutdownSnapshot；此版本没有直接获取 ManagerSnapshot 或 ResourceScopeSnapshot 的 manager/resource-scope getter。SettlementReport 与 ResourceScopeReport 承载相应结算证据。ShutdownSnapshot 为定位未完成责任提供指标，不能把每个字段名直接解释为所有底层对象的精确数量。当前 production 中 service_resources 按服务资源 scope 计数，unconfirmed_users 来自 Unconfirmed 恢复记录，不是全部 ResourceRef 计数。诊断时应结合 operation/resource/recovery snapshot。
 
 ## 12. 关闭协议
 

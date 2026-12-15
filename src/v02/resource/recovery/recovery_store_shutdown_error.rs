@@ -6,6 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::error::Error;
+use std::fmt;
+
 /// Errors reported while draining or joining a recovery store during shutdown.
 ///
 /// A failed wait does not mean a recovery group was successfully released;
@@ -34,3 +37,21 @@ pub enum RecoveryStoreShutdownError {
     /// No executor was available to drive the store's pending shutdown work.
     ExecutorUnavailable,
 }
+
+/// Formats this public error for display.
+impl fmt::Display for RecoveryStoreShutdownError {
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::WorkerPanicked => "recovery store worker panicked during shutdown",
+            Self::ExecutorUnavailable => "recovery store executor is unavailable",
+        })
+    }
+}
+
+/// Implements the standard error trait.
+impl Error for RecoveryStoreShutdownError {}

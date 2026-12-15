@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::error::Error;
 use std::fmt;
 
 use super::super::ResourceReservation;
@@ -117,9 +118,29 @@ impl<T, C> fmt::Debug for ResourceCommitWithError<T, C> {
     /// # Returns
     ///
     /// `Ok(())` after writing the reason, or a formatter error.
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ResourceCommitWithError")
             .field("reason", &self.reason)
             .finish_non_exhaustive()
     }
 }
+
+/// Formats this public error for display.
+impl<T, C> fmt::Display for ResourceCommitWithError<T, C> {
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "resource commit with cleanup failed: {:?}", self.reason)
+    }
+}
+
+/// Implements the standard error trait without constraining retained values.
+impl<T, C> Error for ResourceCommitWithError<T, C> {}

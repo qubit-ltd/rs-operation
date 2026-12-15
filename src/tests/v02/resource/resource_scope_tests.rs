@@ -233,6 +233,13 @@ fn test_retained_cleanup_uses_reservation_after_scope_end() {
         Ok(_) => panic!("closed resource scope must reject commit"),
         Err(error) => error,
     };
+    assert_eq!(error.to_string(), "resource commit with cleanup failed: ScopeEnded");
+    let standard_error: &dyn std::error::Error = &error;
+    assert_eq!(
+        standard_error.to_string(),
+        "resource commit with cleanup failed: ScopeEnded"
+    );
+    assert!(standard_error.source().is_none());
     let (reason, resource, policy, reservation) = error.into_parts();
     assert_eq!(reason, ResourceManageErrorKind::ScopeEnded);
     assert_eq!(resource, "partial session");
@@ -489,4 +496,25 @@ fn test_resource_drop_panic_has_no_released_evidence() {
     assert!(report.resources.is_empty());
     assert_eq!(report.failures.len(), 1);
     assert_eq!(report.failures[0].stage, crate::v02::report::CleanupStage::Drop);
+}
+
+#[test]
+fn test_rejected_reserved_commit_is_a_displayable_error_without_debug_payload_bounds() {
+    struct NonDebugResource;
+
+    let (scope, _cleanup, _manager_id) = scope_with_manager();
+    let reservation = scope.reserve().unwrap();
+    scope.end();
+    let error = match reservation.commit(NonDebugResource) {
+        Ok(resource) => {
+            drop(resource);
+            panic!("ended resource scope accepted a reserved commit");
+        }
+        Err(error) => error,
+    };
+
+    assert_eq!(error.to_string(), "resource commit failed: ScopeEnded");
+    let standard_error: &dyn std::error::Error = &error;
+    assert_eq!(standard_error.to_string(), "resource commit failed: ScopeEnded");
+    assert!(standard_error.source().is_none());
 }

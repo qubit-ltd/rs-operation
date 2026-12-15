@@ -71,3 +71,49 @@ fn test_submit_error_does_not_require_the_body_to_implement_debug() {
     assert_error::<SubmitError<NotDebug>>();
     assert_error::<RunError<NotDebug>>();
 }
+
+#[test]
+fn test_public_errors_implement_display_and_error_without_debug_payload_bounds() {
+    use std::error::Error;
+    use std::fmt::Display;
+    use std::marker::PhantomData;
+
+    use qubit_operation::ExternalBindError;
+    use qubit_operation::ManageResourceError;
+    use qubit_operation::ManageWithError;
+    use qubit_operation::RecoveryStoreShutdownError;
+    use qubit_operation::ResourceCommitError;
+    use qubit_operation::ResourceCommitWithError;
+    use qubit_operation::ResourceLookupError;
+
+    struct NotDebug(PhantomData<()>);
+
+    fn require_error<E: Error + Display>() {}
+    require_error::<ManageResourceError<NotDebug>>();
+    require_error::<ManageWithError<NotDebug, NotDebug>>();
+    require_error::<ResourceCommitError<NotDebug>>();
+    require_error::<ResourceCommitWithError<NotDebug, NotDebug>>();
+
+    let lookup = ResourceLookupError::StaleKey;
+    assert_eq!(lookup.to_string(), "resource key is stale");
+    let lookup_error: &dyn Error = &lookup;
+    assert_eq!(lookup_error.to_string(), "resource key is stale");
+    assert!(lookup_error.source().is_none());
+    let bind = ExternalBindError::AlreadyBound;
+    assert_eq!(bind.to_string(), "external operation is already bound");
+    let bind_error: &dyn Error = &bind;
+    assert_eq!(bind_error.to_string(), "external operation is already bound");
+    assert!(bind_error.source().is_none());
+    let shutdown = RecoveryStoreShutdownError::ExecutorUnavailable;
+    assert_eq!(shutdown.to_string(), "recovery store executor is unavailable");
+    let shutdown_error: &dyn Error = &shutdown;
+    assert_eq!(shutdown_error.to_string(), "recovery store executor is unavailable");
+    assert!(shutdown_error.source().is_none());
+
+    // The generic error implementations are usable as trait objects without
+    // imposing Debug or Display on retained payloads.
+    fn as_error(error: &dyn Error) -> String {
+        error.to_string()
+    }
+    assert_eq!(as_error(&lookup), "resource key is stale");
+}

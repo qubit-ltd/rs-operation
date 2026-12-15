@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use std::error::Error;
 use std::fmt;
 
 use crate::v02::report::ResourceManageErrorKind;
@@ -94,12 +95,32 @@ impl<T> fmt::Debug for ManageResourceError<T> {
     /// # Returns
     ///
     /// A formatting result indicating whether writing succeeded.
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ManageResourceError")
             .field("kind", &self.kind)
             .finish_non_exhaustive()
     }
 }
+
+/// Formats this public error for display.
+impl<T> fmt::Display for ManageResourceError<T> {
+    /// Writes the concise diagnostic text.
+    ///
+    /// # Parameters
+    ///
+    /// - `f`: Formatter that receives the diagnostic text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "resource registration failed: {:?}", self.kind)
+    }
+}
+
+/// Implements the standard error trait without constraining the payload.
+impl<T> Error for ManageResourceError<T> {}
 
 #[cfg(test)]
 mod tests {
@@ -114,6 +135,10 @@ mod tests {
 
         assert_eq!(error.kind(), ResourceManageErrorKind::Stopped);
         assert_eq!(format!("{error:?}"), "ManageResourceError { kind: Stopped, .. }");
+        assert_eq!(error.to_string(), "resource registration failed: Stopped");
+        let standard_error: &dyn std::error::Error = &error;
+        assert_eq!(standard_error.to_string(), "resource registration failed: Stopped");
+        assert!(standard_error.source().is_none());
     }
 
     #[test]

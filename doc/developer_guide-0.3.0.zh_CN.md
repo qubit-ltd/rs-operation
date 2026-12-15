@@ -29,7 +29,7 @@
 
 ## 2. 安装与应用生命周期
 
-使用 Rust 1.94 或更高版本，建议应用采用 Rust 2024 edition：
+使用 Rust <!-- rust-version -->1.100.1<!-- /rust-version --> 或更高版本，建议应用采用 Rust 2024 edition：
 
 ```toml
 [dependencies]
@@ -171,6 +171,8 @@ handle 是唯一 typed 接收端。`wait_outcome` 或 `try_take_outcome` 取走 
 | --- | --- |
 | `Succeeded(T)` | 使用结果，但仍检查结算。 |
 | `Failed(E)` | 处理业务错误，并安排结算观察。 |
+同步与异步路径采用统一终态优先级：Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded。
+
 | `ChildFailed` | 查看必需子任务失败摘要及父子策略。 |
 | `Stopped` | 根据停止原因结束业务流程，继续等待实际释放。 |
 | `Panicked` | 记录 panic 摘要；不据此推断清理完成。 |
@@ -538,7 +540,7 @@ typed 结果只发布一次，但摘要与释放、结算各自可独立就绪�
 
 `request_shutdown(Drain)` 关闭新根准入，让已接纳且仍开放的父 scope 继续提交后代并完成；`Cancel` 另外请求未完成操作停止。保留 shutdown handle，调用 wait 或限时等待观察。关闭不能强制停止 provider，也不能替应用解决恢复。
 
-`ShutdownSnapshot` 提供 active、queued、unconfirmed users、cleaning resources、recovery groups、service resources 等诊断字段。当前实现的 service_resources 按服务资源 scope 计数，unconfirmed_users 来自 Unconfirmed 恢复记录，并非全部 ResourceRef 的数量；应结合具体 scope 和恢复快照判断。两种关闭模式都会结束管理器拥有的服务资源 scope。根据非零项找责任方：请求已返回但 shutdown Pending 时，先查资源使用者和恢复，不要只盯业务队列。
+`ShutdownHandle` 与 `AsyncShutdownHandle` 提供包含 active、queued、unconfirmed users、cleaning resources、recovery groups、service resources 的聚合 `ShutdownSnapshot`。`ManagerSnapshot` 和 `ResourceScopeSnapshot` 虽是公开类型，但此版本没有直接的 manager/resource-scope snapshot getter；请从操作和结算报告读取现有证据。当前实现的 service_resources 按服务资源 scope 计数，unconfirmed_users 来自 Unconfirmed 恢复记录，并非全部 ResourceRef 的数量；应结合具体 scope 和恢复快照判断。两种关闭模式都会结束管理器拥有的服务资源 scope。根据非零项找责任方：请求已返回但 shutdown Pending 时，先查资源使用者和恢复，不要只盯业务队列。
 
 将恢复责任成功交给独立 store 后，应用要继续拥有该 store。store 的 `request_shutdown()` 关闭新接纳；等待 handle 才推进执行器停止与 join，且不会自动替所有未解决组重试。先推进或明确处置未解决组，再完成恢复服务关闭。不要把应用退出当作已释放证明。
 

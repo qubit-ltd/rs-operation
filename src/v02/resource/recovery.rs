@@ -1330,7 +1330,7 @@ mod tests {
                 ];
                 barrier.wait();
                 for contender in contenders {
-                    let _ = contender
+                    contender
                         .join()
                         .expect("concurrent recovery operation should not panic");
                 }
