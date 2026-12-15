@@ -50,6 +50,50 @@ fn test_drain_closes_roots_and_completes_when_idle() {
 }
 
 #[test]
+fn test_async_shutdown_wait_completes_on_single_thread_executor_while_draining() {
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let _operation = manager
+        .try_submit(OperationOptions::default(), move |_| {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let shutdown = manager.request_shutdown(ShutdownMode::Drain).as_async();
+
+    // This minimal executor keeps polling on one thread. The release action is
+    // driven only after wait() reports Pending for the active operation.
+    let (result_tx, result_rx) = mpsc::channel();
+    let _executor = std::thread::spawn(move || {
+        let mut release_tx = Some(release_tx);
+        let mut waiting = Box::pin(shutdown.wait());
+        let mut future = std::pin::pin!(std::future::poll_fn(|cx| match waiting.as_mut().poll(cx) {
+            std::task::Poll::Ready(result) => std::task::Poll::Ready(result),
+            std::task::Poll::Pending => {
+                if let Some(release_tx) = release_tx.take() {
+                    release_tx.send(()).unwrap();
+                }
+                cx.waker().wake_by_ref();
+                std::task::Poll::Pending
+            }
+        }));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        let result = loop {
+            if let std::task::Poll::Ready(result) = future.as_mut().poll(&mut context) {
+                break result;
+            }
+        };
+        result_tx.send(result).unwrap();
+    });
+
+    let result = result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(result.is_ok());
+}
+
+#[test]
 fn test_root_capacity_wait_is_interrupted_by_drain_and_cancel() {
     for mode in [ShutdownMode::Drain, ShutdownMode::Cancel] {
         let manager = OperationManager::new(ManagerOptions {

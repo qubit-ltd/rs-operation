@@ -73,6 +73,8 @@ impl AsyncShutdownHandle {
     /// Call this from outside an operation managed by the observed target.
     /// An operation cannot wait for its own completion; doing so returns
     /// [`ObservationError::WouldDeadlock`].
+    /// Finalization briefly blocks the polling thread while manager worker
+    /// threads are joined after shutdown has drained.
     ///
     /// # Returns
     ///
@@ -102,6 +104,8 @@ impl AsyncShutdownHandle {
     /// The deadline must use the same clock domain as the manager's clock.
     /// An expired deadline returns `Pending` immediately, including when the
     /// current operation belongs to the target.
+    /// Finalization briefly blocks the polling thread while manager worker
+    /// threads are joined after shutdown has drained.
     ///
     /// # Parameters
     ///
