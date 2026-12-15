@@ -37,12 +37,12 @@ pub struct ShutdownSnapshot {
     pub active_operations: usize,
     /// Operations still queued for execution.
     pub queued_operations: usize,
-    /// Users whose resource release is not confirmed.
+    /// Manager-tracked recovery groups currently in the `Unconfirmed` phase.
     pub unconfirmed_users: usize,
     /// Resources whose cleanup is still running.
     pub cleaning_resources: usize,
     /// Recovery groups still owned by the manager.
     pub recovery_groups: usize,
-    /// Service resources still held by registered services.
+    /// Manager-owned service resource scopes that are still registered.
     pub service_resources: usize,
 }

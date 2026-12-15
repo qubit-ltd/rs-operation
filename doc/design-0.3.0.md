@@ -64,6 +64,7 @@ This document describes the current 0.3.0 model and implementation. The public b
 | OperationObserver | Read-only lifecycle observation without typed consumption | Application-value handling. |
 | ResourceScope | Heterogeneous owners and bounded cleanup obligations | Immediate invalidation of live references on closure. |
 | ResourceRef<T> | One actual user's strong reference | Permission for new admission/lookup or synchronization of mutable T. |
+| OperationResourceAuthority | Cloneable weak capability to reserve operation resource capacity later | Keeping the operation scope alive. |
 | ResourceKey<T> | Lookup identity including manager/scope/slot/generation | Resource retention. |
 | RecoveryHandle | Shared observation, retry, and transfer capability | An independent cleanup action for each clone. |
 | RecoveryStore | Bounded recovery ownership and retry execution route | Persistence or automatic business compensation. |
@@ -157,6 +158,8 @@ References kept after a business result delay root-capacity return. An unconsume
 
 A waiter does not retain partial business permits that block others. The coordinator uses a generation, waker registration, and rechecking to avoid missed notifications. Async waits require polling; sync waits must not occupy the worker needed by the awaited work.
 
+`AsyncOperationManager::try_submit_external_as_child` is available on a parent-scoped async manager view. It admits prepared external work as a child and can reuse active group slots already held by the parent for groups it owns. Newly attached groups require their own admission capacity; root views, ended parents, and cancelled groups reject and return the prepared operation.
+
 ### 5.4 Scope inheritance and shared ancestor budgets
 
 A complete `ScopeLimits::default()` is the inheritance sentinel and selects the manager configuration. Any other structure supplies the whole request, without field-by-field merging. Child effective capacities are then narrowed by ancestors, and actual reservations charge ancestor pools.
@@ -208,6 +211,8 @@ flowchart TD
 ```
 
 `manage` reserves and commits an already-created resource, returning it on failure. Explicit reserve is needed when creation itself requires an established cleanup path. Reservation cannot prevent a later stop or scope end. Commit errors retain the resource and reservation for `retain_for_cleanup` or its custom-policy counterpart.
+
+`OperationResourceAuthority`, obtained from an `OperationScope`, is a weak, cloneable reservation capability for layers that may not perform I/O. It does not extend scope lifetime; calling `reserve_resource` acquires capacity only at that time and can report `ScopeEnded`, `Stopped`, or `CapacityExceeded`.
 
 Unused reservations also contribute to pending completion. Applications must commit or release them promptly; retaining a reservation forever can block settlement just as a retained resource user can.
 
@@ -278,6 +283,8 @@ OperationContext clones share their stop node; child contexts get descendant nod
 
 CleanupContext neither inherits the business stop tree nor contains a stop node. It checks only its independently configured deadline and budget policies so business stop does not directly prevent required cleanup. context.check inspects policy; it neither reserves capacity nor preempts arbitrary code.
 
+`OperationGroup::unsettled_operation_count` counts accepted submissions whose settlement is incomplete, including preflight reservations before scope registration. It drops at settlement completion independently of typed outcome observation.
+
 ## 10. Recovery and responsibility handoff
 
 ### 10.1 State machine
@@ -318,6 +325,8 @@ Once finalization has reliable evidence that cleanup succeeded, later panics whi
 Recovery snapshots retain the latest 64 failures, oldest to newest. Totals saturate, truncation marks eviction, and confirmed success resets history. Attempt failures represent retained history at completion, not only that attempt's events.
 
 Diagnostic arrays are separate from recovery ownership, so eviction cannot discharge responsibility. Entry-count bounds still do not bound total bytes: error sources and resource payloads remain application-controlled.
+
+`OperationGroup::recovery_handles_snapshot` returns a new identity-deduplicated snapshot of unresolved recovery handles in the group ledger, including descendants. Unlike bounded report detail arrays, it provides the current complete group ledger.
 
 ## 11. Reports and observability
 

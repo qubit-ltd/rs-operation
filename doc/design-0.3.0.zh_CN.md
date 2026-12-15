@@ -64,6 +64,7 @@ Rust 所有权能约束内存访问，却不会自动把外部 SDK 的停止语�
 | OperationObserver | 无 typed 消费权的只读生命周期观察 | 不替代业务值处理。 |
 | ResourceScope | 异构资源 owner 集合与有界清理责任 | scope 关闭不意味着现存引用立即失效。 |
 | ResourceRef<T> | 一个实际使用者的强引用 | 不开放新的登记或查找，也不同步 T 的可变内容。 |
+| OperationResourceAuthority | 可 clone 的弱能力，用于稍后预留操作资源容量 | 不会延长操作 scope 生命周期。 |
 | ResourceKey<T> | 带 manager/scope/slot/generation 的查找标识 | 不保活资源。 |
 | RecoveryHandle | 同一恢复组的观察、尝试和移交能力 | clone 不产生独立清理动作。 |
 | RecoveryStore | 有界恢复 owner 持有与重试执行路径 | 不提供持久化或自动业务补偿。 |
@@ -156,6 +157,8 @@ owner 和使用引用被有意分开：scope 结束关闭新登记与查找；�
 `try_submit` 即时尝试；`submit` 只针对 Busy 等待并重试，其他错误返回。等待者本身有容量上限，不保证最终接纳，也没有 FIFO 公平性承诺。
 
 等待期间不持有一部分业务许可阻塞其他提交。协调器用 generation、waker 登记与再次检查避免丢失通知。异步等待需要 caller poll；同步等待必须避免占住推进被等待任务的 worker。
+
+`AsyncOperationManager::try_submit_external_as_child` 可在父级异步 manager 视图上调用，将 prepared 外部工作接纳为子任务，并复用父级已持有且属于其现有 group 的准入槽位。新附加 group 仍需自己的准入容量；root 视图、已结束父级或已取消 group 会拒绝并返还 prepared 操作。
 
 ### 5.4 Scope 的配置继承和共享预算
 
@@ -278,6 +281,8 @@ OperationContext clone 共享停止节点；child 建立新的子节点。首个
 
 CleanupContext 不继承业务停止树，也不含停止节点；它仅按自身独立的 deadline 和 budget policy 检查，避免业务停止使必要收尾直接停止。context.check 是检查，不是容量预留，也不能抢占任意代码。
 
+`OperationGroup::unsettled_operation_count` 统计已接纳但尚未完成结算的提交，包括 scope 登记前的准入预留。结算完成时计数归零，与 typed 结果是否已观察无关。
+
 ## 10. 恢复模型与责任移交
 
 ### 10.1 状态机
@@ -318,6 +323,8 @@ RecoveryStore 验证状态、身份、资源组和容量后才返回 receipt，�
 恢复快照保留最近 64 条失败，旧到新排列；total 饱和计数，truncated 记录淘汰，确认成功后重置。attempt failures 是完成时的保留历史，不是仅本次事件。
 
 诊断数组与恢复 owner 分离，摘要淘汰不能解除资源责任。但条目数量有界不是总内存字节有界，source 错误和资源 payload 仍由应用约束。
+
+`OperationGroup::recovery_handles_snapshot` 返回 group 恢复账本中当前未解决 handle 的新快照，按恢复身份去重并包含后代。与受限的报告明细数组不同，它提供当前完整 group 账本。
 
 ## 11. 报告模型与可观察性
 
