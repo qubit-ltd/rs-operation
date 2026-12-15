@@ -79,6 +79,8 @@ dependencies = [
 [[package]]
 name = "qubit-budget"
 version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7efa8e41a87d66d7f107ab2f1b3447e9143dd6ae71766a3d6f5d2e379b1b9cae"
 dependencies = [
  "thiserror",
 ]
