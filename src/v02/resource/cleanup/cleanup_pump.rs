@@ -97,6 +97,22 @@ impl CleanupPump {
         }
     }
 
+    /// Removes a registration only while the dispatcher is still empty.
+    ///
+    /// # Parameters
+    ///
+    /// - `self`: Pump owning the weak dispatcher registry.
+    /// - `dispatcher`: Dispatcher whose registration may be removed.
+    pub(in crate::v02::resource::cleanup) fn unregister_if_empty(&self, dispatcher: &Arc<CleanupDispatcherInner>) {
+        let mut registration = lock(&dispatcher.pump_registration);
+        if !lock(&dispatcher.state).pending.is_empty() {
+            return;
+        }
+        if let Some(id) = registration.take() {
+            lock(&self.inner.state).dispatchers.remove(&id);
+        }
+    }
+
     /// Coalesces a wake signal and wakes the worker if it is waiting.
     ///
     /// # Parameters

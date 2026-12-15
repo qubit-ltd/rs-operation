@@ -21,6 +21,8 @@ use crate::v02::report::TransferReceipt;
 /// The enclosing [`Mutex`](std::sync::Mutex) protects these counters and
 /// collections while resource cleanups start, complete, and report recovery.
 pub(in crate::v02::resource::core) struct ScopeCompletionState {
+    /// Whether the final scope report has already been published.
+    pub(in crate::v02::resource::core) published: bool,
     /// Expected number of resource completions after settlement is sealed.
     pub(in crate::v02::resource::core) expected: Option<usize>,
     /// Pending reservations released before sealing and subtracted from

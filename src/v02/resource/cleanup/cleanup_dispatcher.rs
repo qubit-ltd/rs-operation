@@ -171,7 +171,12 @@ impl CleanupDispatcher {
         if lock(&inner.state).pending.is_empty()
             && let Some(pump) = &inner.pump
         {
-            pump.unregister(inner);
+            pump.unregister_if_empty(inner);
+        }
+        if !lock(&inner.state).pending.is_empty()
+            && let Some(pump) = &inner.pump
+        {
+            pump.register(inner);
         }
         scheduled
     }
