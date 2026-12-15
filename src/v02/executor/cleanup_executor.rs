@@ -9,11 +9,13 @@
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+use super::CleanupAsyncPermit;
+use super::CleanupConcurrency;
+use super::CleanupConcurrencyPermit;
 use super::CleanupPermit;
 use super::ExecutorCreateError;
 use super::ExecutorError;
 use super::PortableExecutor;
-use super::PortablePermit;
 use super::ShutdownHandle;
 use super::ThreadPoolExecutor;
 use super::close_pool;
@@ -31,6 +33,8 @@ pub(crate) struct CleanupExecutor {
     pub(in crate::v02::executor) blocking: ThreadPoolExecutor,
     /// Bounded executor that polls asynchronous cleanup futures.
     pub(in crate::v02::executor) asynchronous: PortableExecutor,
+    /// Shared permit budget across both cleanup execution paths.
+    concurrency: Arc<CleanupConcurrency>,
 }
 
 impl CleanupExecutor {
@@ -50,20 +54,65 @@ impl CleanupExecutor {
         blocking_options: ThreadPoolExecutorOptions,
         async_options: PortableExecutorOptions,
     ) -> Result<Self, ExecutorCreateError> {
+        let limit = blocking_options
+            .worker_count
+            .saturating_add(async_options.worker_count)
+            .max(1);
+        Self::new_with_concurrency(blocking_options, async_options, limit)
+    }
+
+    /// Creates cleanup executors sharing a manager-wide concurrency limit.
+    ///
+    /// # Parameters
+    ///
+    /// - `blocking_options`: Worker and queue settings for resource
+    ///   destructors.
+    /// - `async_options`: Worker and task settings for asynchronous cleanup.
+    /// - `concurrency_limit`: Maximum cleanup jobs active across both paths.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either executor cannot be created.
+    pub(crate) fn new_with_concurrency(
+        blocking_options: ThreadPoolExecutorOptions,
+        async_options: PortableExecutorOptions,
+        concurrency_limit: usize,
+    ) -> Result<Self, ExecutorCreateError> {
         Ok(Self {
             blocking: ThreadPoolExecutor::new(blocking_options)?,
             asynchronous: PortableExecutor::new(async_options)?,
+            concurrency: CleanupConcurrency::new(concurrency_limit),
         })
     }
 
     /// Reserves bounded capacity before removing a resource owner.
     pub(crate) fn reserve_drop(&self) -> Result<CleanupPermit, ExecutorError> {
-        self.blocking.reserve().map(|permit| CleanupPermit { permit })
+        let concurrency = self.concurrency.try_acquire()?;
+        match self.blocking.reserve() {
+            Ok(permit) => Ok(CleanupPermit {
+                permit,
+                concurrency: Some(concurrency),
+            }),
+            Err(error) => {
+                drop(concurrency);
+                Err(error)
+            }
+        }
     }
 
     /// Reserves a slot for asynchronous cleanup without polling user code.
-    pub(crate) fn reserve_async(&self) -> Result<PortablePermit, ExecutorError> {
-        self.asynchronous.reserve()
+    pub(crate) fn reserve_async(&self) -> Result<CleanupAsyncPermit, ExecutorError> {
+        let concurrency: CleanupConcurrencyPermit = self.concurrency.try_acquire()?;
+        match self.asynchronous.reserve() {
+            Ok(executor) => Ok(CleanupAsyncPermit {
+                executor,
+                concurrency: Some(concurrency),
+            }),
+            Err(error) => {
+                drop(concurrency);
+                Err(error)
+            }
+        }
     }
 
     /// Starts worker threads that poll scheduled asynchronous cleanup futures.
@@ -93,6 +142,7 @@ impl CleanupExecutor {
     ///
     /// * `callback` is invoked when either cleanup path gains capacity.
     pub(crate) fn set_capacity_callback(&self, callback: Arc<dyn Fn() + Send + Sync + 'static>) {
+        self.concurrency.set_capacity_callback(Arc::clone(&callback));
         *lock(&self.blocking.inner.capacity_callback) = Some(Arc::clone(&callback));
         self.asynchronous.set_capacity_callback(callback);
     }

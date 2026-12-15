@@ -171,6 +171,18 @@ fn test_with_group_returns_same_constraint_view_and_deduplicates() {
 }
 
 #[test]
+fn test_group_creation_rejects_closed_manager() {
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    manager.close_admission();
+    assert!(matches!(
+        manager.group(GroupOptions { capacity: 1 }),
+        Err(qubit_operation::ManagerCreateError::InvalidOptions {
+            field: "manager.closed"
+        })
+    ));
+}
+
+#[test]
 fn test_unsettled_operation_count_ignores_unobserved_settled_outcome() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let group = manager.group(GroupOptions { capacity: 1 }).unwrap();

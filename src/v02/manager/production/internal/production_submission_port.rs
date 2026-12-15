@@ -35,6 +35,7 @@ use crate::v02::report::ManagerId;
 use crate::v02::report::ManagerOptions;
 use crate::v02::report::OperationId;
 use crate::v02::report::OperationOptions;
+use crate::v02::report::PortableExecutorOptions;
 use crate::v02::report::ResourceScopeId;
 use crate::v02::report::ScopeLimits;
 use crate::v02::resource::ResourceScope;
@@ -118,7 +119,21 @@ impl ProductionSubmissionPort {
                     return Err(map_executor_create_error(error));
                 }
             };
-        let cleanup = match CleanupExecutor::new(options.cleanup_executor, options.async_executor) {
+        let cleanup_concurrency = options.limits.cleanup_concurrency.max(1);
+        let cleanup_blocking_options = crate::v02::report::ThreadPoolExecutorOptions {
+            worker_count: options.cleanup_executor.worker_count.min(cleanup_concurrency).max(1),
+            queue_capacity: options.cleanup_executor.queue_capacity.min(cleanup_concurrency).max(1),
+        };
+        let cleanup_async_options = PortableExecutorOptions {
+            worker_count: cleanup_concurrency,
+            task_capacity: cleanup_concurrency,
+            polls_per_turn: options.async_executor.polls_per_turn,
+        };
+        let cleanup = match CleanupExecutor::new_with_concurrency(
+            cleanup_blocking_options,
+            cleanup_async_options,
+            cleanup_concurrency,
+        ) {
             Ok(executor) => Arc::new(executor),
             Err(error) => {
                 asynchronous.close_admission();
@@ -136,20 +151,19 @@ impl ProductionSubmissionPort {
                 pump.kick();
             }
         }));
-        let cleanup_workers =
-            match cleanup.start_async_workers(options.async_executor.worker_count, "qubit-operation-cleanup-async") {
-                Ok(workers) => workers,
-                Err(error) => {
-                    let _ = cleanup.shutdown().wait();
-                    asynchronous.close_admission();
-                    for worker in async_workers {
-                        let _ = worker.join();
-                    }
-                    let _ = sync.shutdown().wait();
-                    cleanup_pump.shutdown();
-                    return Err(map_executor_create_error(error));
+        let cleanup_workers = match cleanup.start_async_workers(cleanup_concurrency, "qubit-operation-cleanup-async") {
+            Ok(workers) => workers,
+            Err(error) => {
+                let _ = cleanup.shutdown().wait();
+                asynchronous.close_admission();
+                for worker in async_workers {
+                    let _ = worker.join();
                 }
-            };
+                let _ = sync.shutdown().wait();
+                cleanup_pump.shutdown();
+                return Err(map_executor_create_error(error));
+            }
+        };
         let executor_capacity_changed = Arc::new(crate::v02::internal::notify::Notify::new());
         let sync_changed = Arc::clone(&executor_capacity_changed);
         sync.set_capacity_callback(Arc::new(move || sync_changed.notify_waiters()));
@@ -522,5 +536,70 @@ impl SubmissionPort for ProductionSubmissionPort {
             .map_err(|_| crate::v02::report::ResourceScopeError::CapacityExceeded)?,
         );
         Ok(ResourceScope::new(self.manager_id, id, capacity, dispatcher))
+    }
+}
+
+#[cfg(test)]
+mod cleanup_limit_tests {
+    use std::sync::Arc;
+    use std::sync::Barrier;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+
+    use super::ProductionSubmissionPort;
+    use crate::v02::manager::core::SubmissionPort;
+    use crate::v02::report::ManagerLimits;
+    use crate::v02::report::ManagerOptions;
+    use crate::v02::report::PortableExecutorOptions;
+
+    #[test]
+    fn test_cleanup_worker_concurrency_uses_cleanup_limit_independently() {
+        let port = ProductionSubmissionPort::new(&ManagerOptions {
+            limits: ManagerLimits {
+                cleanup_concurrency: 2,
+                ..ManagerLimits::default()
+            },
+            async_executor: PortableExecutorOptions {
+                worker_count: 1,
+                task_capacity: 1,
+                polls_per_turn: 1,
+            },
+            ..ManagerOptions::default()
+        })
+        .unwrap();
+        assert_eq!(lock(&port.cleanup_workers).len(), 2);
+        assert_eq!(lock(&port.async_workers).len(), 1);
+        let blocking_slot = port.cleanup.reserve_drop().unwrap();
+        let async_slot = port.cleanup.reserve_async().unwrap();
+        assert!(port.cleanup.reserve_drop().is_err());
+        drop(blocking_slot);
+        drop(async_slot);
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(2));
+        for _ in 0..2 {
+            let active = Arc::clone(&active);
+            let peak = Arc::clone(&peak);
+            let barrier = Arc::clone(&barrier);
+            port.cleanup.reserve_async().unwrap().spawn(async move {
+                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                barrier.wait();
+                active.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        for _ in 0..1000 {
+            if active.load(Ordering::SeqCst) == 0 && peak.load(Ordering::SeqCst) == 2 {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
+        port.finish_shutdown();
+    }
+
+    fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }

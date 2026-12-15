@@ -33,7 +33,7 @@ pub(in crate::v02::resource::recovery) struct RecoveryRun {
     /// Whether this run has already published or abandoned its outcome.
     pub(in crate::v02::resource::recovery) completed: bool,
     /// Optional capacity reserved for scheduling the async cleanup action.
-    pub(in crate::v02::resource::recovery) permit: Option<crate::v02::executor::PortablePermit>,
+    pub(in crate::v02::resource::recovery) permit: Option<crate::v02::executor::CleanupAsyncPermit>,
 }
 
 impl RecoveryRun {

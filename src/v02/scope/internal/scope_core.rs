@@ -289,6 +289,15 @@ impl ScopeCore {
         lock(&self.state).open
     }
 
+    /// Reports whether this scope or inherited operation context is stopped.
+    ///
+    /// # Returns
+    ///
+    /// `true` when a stop request or inherited stop condition is present.
+    pub(crate) fn is_stopped(&self) -> bool {
+        lock(&self.state).stopping || self.context.check().is_err()
+    }
+
     /// Borrows the inherited cancellation, clock, and budget context.
     ///
     /// # Returns

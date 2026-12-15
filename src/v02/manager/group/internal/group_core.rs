@@ -362,7 +362,9 @@ impl GroupCore {
     /// - `id`: Identifier of the settled operation.
     /// - `self`: Group core whose settled scope is removed.
     pub(crate) fn settlement_finished(&self, id: OperationId) {
-        lock(&self.state).scopes.remove(&id);
+        let mut state = lock(&self.state);
+        state.scopes.remove(&id);
+        state.queued.remove(&id);
     }
 
     /// Returns the number of admitted group submissions that have not settled.
@@ -993,6 +995,16 @@ mod tests {
         assert!(group.is_empty());
         assert!(group.wait_for(Duration::ZERO));
         group.wait_blocking();
+    }
+
+    #[test]
+    fn test_settlement_removes_queued_marker_for_abandoned_dispatch() {
+        let group = GroupCore::new(1);
+        let id = OperationId::new_unique();
+        assert!(group.register_scope(id, Weak::new()));
+        assert_eq!(group.shutdown_snapshot().queued_operations, 1);
+        group.settlement_finished(id);
+        assert_eq!(group.shutdown_snapshot().queued_operations, 0);
     }
 
     #[test]

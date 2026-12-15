@@ -1246,7 +1246,7 @@ fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
     assert_eq!(settlement.status, SettlementStatus::Released);
     assert_eq!(stop_panics.payload_drop_attempts.load_seq_cst(), 1);
 
-    for (panic_bit, payload_bit) in [(2, PANIC_PAYLOAD_SUMMARY), (16, PANIC_PAYLOAD_TAKE_OUTCOME)] {
+    for (panic_bit, payload_bit) in [(2, PANIC_PAYLOAD_SUMMARY), (16, 0), (16, PANIC_PAYLOAD_TAKE_OUTCOME)] {
         let prepared = Prepared::ready_fixture();
         prepared.panic_flags.store_seq_cst(panic_bit);
         prepared.panic_payload_flags.store_seq_cst(payload_bit);
@@ -1254,9 +1254,24 @@ fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
             .unwrap();
         let (outcome, settlement) = wait_handle_bounded(handle);
-        assert!(matches!(outcome, OperationOutcome::ExecutionFailed(_)));
+        match outcome {
+            OperationOutcome::ExecutionFailed(failure) => {
+                if panic_bit == 16 {
+                    if payload_bit == 0 {
+                        assert!(failure.summary.as_str().contains("poll_take_outcome panic requested"));
+                        assert!(!failure.summary.as_str().contains("external outcome summary mismatch"));
+                    } else {
+                        assert_eq!(failure.summary.as_str(), "operation panicked with a non-string payload");
+                    }
+                }
+            }
+            other => panic!("expected execution failure, got {other:?}"),
+        }
         assert_eq!(settlement.status, SettlementStatus::Released);
-        assert_eq!(prepared.payload_drop_attempts.load_seq_cst(), 1);
+        assert_eq!(
+            prepared.payload_drop_attempts.load_seq_cst(),
+            usize::from(payload_bit != 0)
+        );
     }
 }
 
