@@ -17,6 +17,7 @@ pub(in crate::v02::internal::notify) use internal::Inner;
 pub(in crate::v02::internal::notify) use internal::lock;
 pub(crate) use notified::Notified;
 pub(crate) use signal::Notify;
+pub(crate) use signal::wake_isolated;
 
 #[cfg(test)]
 mod tests {

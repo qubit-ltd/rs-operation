@@ -7,6 +7,8 @@
 // =============================================================================
 
 use std::collections::VecDeque;
+use std::panic;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
@@ -23,6 +25,7 @@ use super::PortablePermit;
 use super::PortableState;
 use super::internal::CompletionGuard;
 use super::lock;
+use crate::v02::manager::core::dispose_panic_payload;
 use crate::v02::report::PortableExecutorOptions;
 
 /// Cooperative, runtime-independent executor for `Send` futures.
@@ -147,7 +150,9 @@ impl PortableExecutor {
                 return;
             }
             drop(state);
-            self.poll_turn();
+            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| self.poll_turn())) {
+                dispose_panic_payload(payload);
+            }
         }
     }
 
@@ -197,6 +202,7 @@ impl PortableExecutor {
             }
             let waker = Waker::from(Arc::clone(&task));
             let mut context = Context::from_waker(&waker);
+            let mut completion = CompletionGuard::new(&self.inner, &task);
             let poll = {
                 let mut future = lock(&task.future);
                 if task.completed.load() {
@@ -206,15 +212,11 @@ impl PortableExecutor {
                     continue;
                 };
                 let poll = future.as_mut().poll(&mut context);
-                if poll.is_ready() {
-                    task.completed.store(true);
-                }
                 poll
             };
-            if poll.is_ready() {
-                let mut completion = CompletionGuard::new(&self.inner, &task);
-                let future = lock(&task.future).take();
-                drop(future);
+            if poll.is_pending() {
+                completion.disarm();
+            } else {
                 completion.finish();
             }
             return true;

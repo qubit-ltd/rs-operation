@@ -36,6 +36,7 @@ mod tests {
     use qubit_atomic::Atomic;
 
     use super::OperationContext;
+    use super::internal::StopNode;
     use crate::v02::protocol::BudgetError;
     use crate::v02::protocol::BudgetPolicy;
     use crate::v02::protocol::ClockDomainId;
@@ -47,6 +48,56 @@ mod tests {
     use crate::v02::report::ContextOptions;
     use crate::v02::report::DiagnosticSummary;
     use crate::v02::report::StopReason;
+
+    struct WakeProbe {
+        count: Arc<Atomic<usize>>,
+        panics: bool,
+    }
+
+    impl Wake for WakeProbe {
+        fn wake(self: Arc<Self>) {
+            self.count.seq_cst().fetch_add(1_usize);
+            assert!(!self.panics, "waker probe");
+        }
+    }
+
+    #[test]
+    fn test_stop_node_isolates_panicking_wakers_and_propagates_to_children() {
+        let parent = StopNode::new();
+        let child = StopNode::new();
+        parent.state.lock().unwrap().children.push(Arc::downgrade(&child));
+        let local_count = Arc::new(Atomic::<usize>::new(0));
+        let child_count = Arc::new(Atomic::<usize>::new(0));
+        {
+            let mut state = parent.state.lock().unwrap();
+            state.waiters.push((
+                1,
+                Waker::from(Arc::new(WakeProbe {
+                    count: Arc::clone(&local_count),
+                    panics: true,
+                })),
+            ));
+            state.waiters.push((
+                2,
+                Waker::from(Arc::new(WakeProbe {
+                    count: Arc::clone(&local_count),
+                    panics: false,
+                })),
+            ));
+        }
+        child.state.lock().unwrap().waiters.push((
+            1,
+            Waker::from(Arc::new(WakeProbe {
+                count: Arc::clone(&child_count),
+                panics: false,
+            })),
+        ));
+
+        assert!(parent.request_stop(StopReason::UserCancelled));
+        assert_eq!(local_count.load_seq_cst(), 2);
+        assert_eq!(child_count.load_seq_cst(), 1);
+        assert_eq!(child.reason(), Some(StopReason::ParentStopped));
+    }
 
     struct ManualClock {
         domain: ClockDomainId,

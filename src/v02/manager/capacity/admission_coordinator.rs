@@ -12,6 +12,7 @@ use std::task::Waker;
 
 use super::internal::CoordinatorState;
 use super::internal::Waiter;
+use crate::v02::internal::notify::wake_isolated;
 
 /// Coordinates wakeups after RAII permits return to their pools.
 pub(crate) struct AdmissionCoordinator {
@@ -134,7 +135,7 @@ impl AdmissionCoordinator {
             waiters
         };
         for waiter in waiters {
-            waiter.waker.wake();
+            wake_isolated(waiter.waker);
         }
     }
 }

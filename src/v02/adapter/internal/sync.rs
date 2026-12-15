@@ -9,6 +9,8 @@
 use std::sync::Mutex;
 use std::task::Waker;
 
+use crate::v02::internal::notify::wake_isolated;
+
 /// Wakes registered observers after state locks have been released.
 ///
 /// # Parameters
@@ -16,7 +18,7 @@ use std::task::Waker;
 /// * `waiters` contains the observer wakers to notify.
 pub(in crate::v02::adapter) fn wake_all(waiters: Vec<Waker>) {
     for waker in waiters {
-        waker.wake();
+        wake_isolated(waker);
     }
 }
 

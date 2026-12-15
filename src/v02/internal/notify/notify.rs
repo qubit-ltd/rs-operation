@@ -9,11 +9,23 @@
 use std::panic;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::task::Waker;
 
 use super::Inner;
 use super::Notified;
 use super::lock;
 use crate::v02::manager::core::dispose_panic_payload;
+
+/// Wakes one observer while containing both wake and panic-payload panics.
+///
+/// # Parameters
+///
+/// * `waker` is the observer to wake.
+pub(crate) fn wake_isolated(waker: Waker) {
+    if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| waker.wake())) {
+        dispose_panic_payload(payload);
+    }
+}
 
 /// A latched notification source for blocking and asynchronous observers.
 pub(crate) struct Notify {
@@ -74,9 +86,7 @@ impl Notify {
         for waker in wakers {
             // A task waker is user supplied code. One misbehaving observer
             // must not prevent the remaining waiters from being notified.
-            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(|| waker.wake())) {
-                dispose_panic_payload(payload);
-            }
+            wake_isolated(waker);
         }
     }
 

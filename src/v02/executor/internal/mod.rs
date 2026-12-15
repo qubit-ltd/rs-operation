@@ -18,6 +18,8 @@ mod pool_inner;
 pub(super) use pool_inner::PoolInner;
 mod pool_state;
 pub(super) use pool_state::PoolState;
+mod pool_job_completion;
+pub(super) use pool_job_completion::PoolJobCompletion;
 mod poll_slot;
 pub(super) use poll_slot::PollSlot;
 mod pool_closer;

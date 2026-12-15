@@ -12,8 +12,9 @@ use std::sync::Arc;
 
 use super::CURRENT_POOL_ID;
 use super::PoolInner;
+use super::PoolJobCompletion;
 use super::lock;
-use super::notify_capacity;
+use crate::v02::manager::core::dispose_panic_payload;
 
 /// Runs jobs for a pool worker until shutdown has drained outstanding work.
 ///
@@ -44,15 +45,11 @@ pub(in crate::v02::executor) fn pool_worker(inner: Arc<PoolInner>) {
             }
         };
         let Some(job) = job else { break };
-        if panic::catch_unwind(AssertUnwindSafe(job)).is_err() {
+        let _completion = PoolJobCompletion::new(Arc::clone(&inner));
+        if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(job)) {
+            dispose_panic_payload(payload);
             lock(&inner.state).job_panicked = true;
         }
-        let mut state = lock(&inner.state);
-        state.outstanding -= 1;
-        drop(state);
-        inner.changed.notify_all();
-        inner.work_available.notify_all();
-        notify_capacity(&inner.capacity_callback);
     }
     CURRENT_POOL_ID.with(|current| current.set(0));
 }

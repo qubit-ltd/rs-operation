@@ -48,6 +48,7 @@ mod tests {
 
     use qubit_atomic::Atomic;
 
+    use super::AdmissionCoordinator;
     use super::AdmissionRequest;
     use super::CapacityPool;
     use super::ManagerCapacityPools;
@@ -67,6 +68,61 @@ mod tests {
         fn wake_by_ref(self: &Arc<Self>) {
             self.0.seq_cst().fetch_add(1);
         }
+    }
+
+    struct PanicWake(Arc<Atomic<usize>>, bool);
+
+    impl Wake for PanicWake {
+        fn wake(self: Arc<Self>) {
+            self.0.seq_cst().fetch_add(1_usize);
+            assert!(!self.1, "waker probe");
+        }
+    }
+
+    #[test]
+    fn test_admission_notify_isolates_panicking_wakers() {
+        let coordinator = AdmissionCoordinator::new(2);
+        let generation = coordinator.generation();
+        let wakes = Arc::new(Atomic::<usize>::new(0));
+        coordinator.register(
+            1,
+            generation,
+            &Waker::from(Arc::new(PanicWake(Arc::clone(&wakes), true))),
+        );
+        coordinator.register(
+            2,
+            generation,
+            &Waker::from(Arc::new(PanicWake(Arc::clone(&wakes), false))),
+        );
+
+        coordinator.notify();
+        assert_eq!(wakes.load_seq_cst(), 2);
+    }
+
+    #[test]
+    fn test_admission_coordinator_bounded_concurrent_stress() {
+        let coordinator = AdmissionCoordinator::new(64);
+        let threads = (0..4)
+            .map(|thread_id| {
+                let coordinator = Arc::clone(&coordinator);
+                std::thread::spawn(move || {
+                    for iteration in 0..250 {
+                        let id = thread_id * 250 + iteration;
+                        let generation = coordinator.generation();
+                        let waker = Waker::from(Arc::new(WakeCount(Atomic::<usize>::new(0))));
+                        coordinator.register(id, generation, &waker);
+                        if iteration % 5 == 0 {
+                            coordinator.notify();
+                        }
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        for thread in threads {
+            thread.join().expect("coordinator stress worker completes");
+        }
+        coordinator.notify();
+        assert!(coordinator.state.lock().unwrap().waiters.iter().all(Option::is_none));
     }
 
     fn poll<F: Future + Unpin>(future: &mut F, waker: &Waker) -> Poll<F::Output> {

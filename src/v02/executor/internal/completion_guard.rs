@@ -15,6 +15,7 @@ use super::PortableInner;
 use super::PortableTask;
 use super::lock;
 use super::notify_capacity;
+use crate::v02::manager::core::dispose_panic_payload;
 
 /// Removes a completed task and releases its capacity even if its future
 /// destructor unwinds.
@@ -48,12 +49,24 @@ impl<'a> CompletionGuard<'a> {
 
     /// Cleans up a completed task once and disarms unwind cleanup.
     pub(in crate::v02::executor) fn finish(&mut self) {
+        let future = lock(&self.task.future).take();
+        drop(future);
         self.finished = true;
         self.cleanup();
     }
 
+    /// Keeps a pending task registered for a later wake and disarms cleanup.
+    pub(in crate::v02::executor) fn disarm(&mut self) {
+        self.finished = true;
+    }
+
     /// Removes the task registration and notifies workers and capacity waiters.
     fn cleanup(&self) {
+        self.task.completed.store(true);
+        let future = lock(&self.task.future).take();
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(future))) {
+            dispose_panic_payload(payload);
+        }
         let removed = {
             let mut state = lock(&self.inner.state);
             let active_index = state

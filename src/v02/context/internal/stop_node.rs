@@ -12,6 +12,7 @@ use std::sync::Weak;
 
 use super::StopState;
 use super::lock;
+use crate::v02::internal::notify::wake_isolated;
 use crate::v02::report::StopReason;
 
 /// A cancellation node shared with its descendants.
@@ -57,7 +58,7 @@ impl StopNode {
             (children, waiters)
         };
         for (_, waiter) in waiters {
-            waiter.wake();
+            wake_isolated(waiter);
         }
         for child in children {
             child.request_stop(StopReason::ParentStopped);

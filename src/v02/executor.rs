@@ -50,6 +50,7 @@ pub(crate) use thread_pool_permit::ThreadPoolPermit;
 #[cfg(test)]
 mod tests {
     use std::future::Future;
+    use std::panic;
     use std::panic::AssertUnwindSafe;
     use std::panic::catch_unwind;
     use std::pin::Pin;
@@ -422,6 +423,116 @@ mod tests {
         assert!(state.ready.is_empty());
         drop(state);
         assert!(executor.reserve().is_ok());
+    }
+
+    struct PanicOnPollAndDrop;
+
+    impl Future for PanicOnPollAndDrop {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
+            panic!("poll probe");
+        }
+    }
+
+    impl Drop for PanicOnPollAndDrop {
+        fn drop(&mut self) {
+            panic!("drop probe");
+        }
+    }
+
+    #[test]
+    fn test_portable_worker_survives_poll_and_future_drop_panics() {
+        let executor = PortableExecutor::new(PortableExecutorOptions {
+            worker_count: 1,
+            task_capacity: 2,
+            polls_per_turn: 8,
+        })
+        .unwrap();
+        let completed = Arc::new(Atomic::<usize>::new(0));
+        let workers = executor.start_workers(1, "portable-panic-test").unwrap();
+        executor.reserve().unwrap().spawn(PanicOnPollAndDrop);
+        let observed = Arc::clone(&completed);
+        executor.reserve().unwrap().spawn(async move {
+            observed.seq_cst().fetch_add(1_usize);
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while completed.load_seq_cst() == 0 {
+            assert!(Instant::now() < deadline, "worker should run task after panic");
+            thread::yield_now();
+        }
+        executor.close_admission();
+        for worker in workers {
+            worker.join().expect("worker stays alive");
+        }
+        assert_eq!(lock(&executor.inner.state).tasks, 0);
+        assert!(executor.reserve().is_err());
+    }
+
+    #[test]
+    fn test_portable_executor_bounded_concurrent_submission_stress() {
+        let executor = PortableExecutor::new(PortableExecutorOptions {
+            worker_count: 4,
+            task_capacity: 32,
+            polls_per_turn: 8,
+        })
+        .unwrap();
+        let workers = executor.start_workers(4, "portable-stress").unwrap();
+        let completed = Arc::new(Atomic::<usize>::new(0));
+        let producers = (0..4)
+            .map(|_| {
+                let executor = executor.clone();
+                let completed = Arc::clone(&completed);
+                thread::spawn(move || {
+                    for _ in 0..100 {
+                        let permit = loop {
+                            match executor.reserve() {
+                                Ok(permit) => break permit,
+                                Err(_) => thread::yield_now(),
+                            }
+                        };
+                        let completed = Arc::clone(&completed);
+                        permit.spawn(async move {
+                            completed.seq_cst().fetch_add(1_usize);
+                        });
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        for producer in producers {
+            producer.join().expect("producer completes");
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while completed.load_seq_cst() != 400 {
+            assert!(Instant::now() < deadline, "all submitted tasks should drain");
+            thread::yield_now();
+        }
+        executor.close_admission();
+        for worker in workers {
+            worker.join().expect("worker joins after drain");
+        }
+        assert_eq!(lock(&executor.inner.state).tasks, 0);
+    }
+
+    struct PanicPayloadDrop;
+
+    impl Drop for PanicPayloadDrop {
+        fn drop(&mut self) {
+            panic!("panic payload destructor probe");
+        }
+    }
+
+    #[test]
+    fn test_thread_pool_disposes_panicking_job_payload_and_shuts_down() {
+        let executor = ThreadPoolExecutor::new(options(1, 1)).unwrap();
+        executor
+            .try_submit(|| panic::panic_any(PanicPayloadDrop))
+            .expect("job is admitted");
+        assert!(matches!(executor.shutdown().wait(), Err(ShutdownError::WorkerPanicked)));
+        let state = lock(&executor.inner.state);
+        assert_eq!(state.outstanding, 0);
+        assert!(state.job_panicked);
+        assert_eq!(state.exited_workers, 1);
     }
 
     #[test]
