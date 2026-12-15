@@ -23,8 +23,8 @@ doctest = true
 default = []
 
 [dependencies]
-qubit-atomic = "^0.19.1"
-qubit-budget = "^0.10"
+qubit-atomic = "^0.19"
+qubit-budget = { version = "^0.11", path = "../rs-budget" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage)'] }
