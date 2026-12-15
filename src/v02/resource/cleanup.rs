@@ -76,6 +76,7 @@ mod tests {
     use super::CleanupDispatcher;
     use super::CleanupJob;
     use super::CleanupOutcome;
+    use super::CleanupPump;
     use super::CleanupTransferError;
     use super::CleanupTransferReceiver;
     use super::DefaultDropJob;
@@ -411,6 +412,74 @@ mod tests {
             Err(failure) => failure,
         };
         assert_eq!(error, CleanupTransferError::Closed);
+    }
+
+    #[test]
+    fn test_concurrent_pump_drain_and_enqueue_do_not_strand_saturated_jobs() {
+        use std::sync::Barrier;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::atomic::Ordering;
+        use std::thread;
+
+        struct BlockingDrop(mpsc::Sender<()>, mpsc::Receiver<()>);
+        impl Drop for BlockingDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+                let _ = self.1.recv();
+            }
+        }
+
+        let executor = executor();
+        let pump = CleanupPump::new().unwrap();
+        let dispatcher =
+            Arc::new(CleanupDispatcher::new_with_pump(64, Arc::clone(&executor), Arc::clone(&pump)).unwrap());
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        executor
+            .reserve_drop()
+            .unwrap()
+            .drop_value(BlockingDrop(entered_tx, release_rx));
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let completed = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(3));
+        let driver_dispatcher = Arc::clone(&dispatcher);
+        let driver_barrier = Arc::clone(&barrier);
+        let driver = thread::spawn(move || {
+            driver_barrier.wait();
+            for _ in 0..500 {
+                driver_dispatcher.drive(64);
+                thread::yield_now();
+            }
+        });
+        let enqueue_dispatcher = Arc::clone(&dispatcher);
+        let enqueue_barrier = Arc::clone(&barrier);
+        let enqueue_completed = Arc::clone(&completed);
+        let enqueue = thread::spawn(move || {
+            enqueue_barrier.wait();
+            for _ in 0..32 {
+                let permit = enqueue_dispatcher.reserve().unwrap();
+                let completion_counter = Arc::clone(&enqueue_completed);
+                permit.enqueue(Box::new(DefaultDropJob::new((), None, move |_| {
+                    completion_counter.fetch_add(1, Ordering::SeqCst);
+                })));
+            }
+        });
+        barrier.wait();
+        driver.join().unwrap();
+        enqueue.join().unwrap();
+
+        release_tx.send(()).unwrap();
+        pump.kick();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while completed.load(Ordering::SeqCst) != 32 && std::time::Instant::now() < deadline {
+            pump.kick();
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(completed.load(Ordering::SeqCst), 32);
+        assert_eq!(dispatcher.pending_count(), 0);
+        pump.shutdown();
+        executor.shutdown().wait().unwrap();
     }
 
     #[test]

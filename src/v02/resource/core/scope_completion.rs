@@ -42,6 +42,7 @@ impl ScopeCompletion {
     pub(in crate::v02::resource::core) fn new() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(ScopeCompletionState {
+                published: false,
                 expected: None,
                 reservations_released_before_seal: 0,
                 started: 0,
@@ -183,7 +184,7 @@ impl ScopeCompletion {
     #[must_use = "check whether the transfer receipt was accepted"]
     pub(in crate::v02::resource) fn record_transfer(&self, receipt: TransferReceipt) -> bool {
         let mut state = lock(&self.state);
-        if state.expected.is_some() {
+        if state.published {
             return false;
         }
         state.transfers_total = state.transfers_total.saturating_add(1);
@@ -232,6 +233,7 @@ impl ScopeCompletion {
             state.expected = Some(expected.saturating_sub(state.reservations_released_before_seal));
             state.reservations_released_before_seal = 0;
             if Self::ready(&state) {
+                state.published = true;
                 (state.callback.take(), Some(Self::report(&state)))
             } else {
                 (None, None)
@@ -259,6 +261,7 @@ impl ScopeCompletion {
                 state.reservations_released_before_seal = state.reservations_released_before_seal.saturating_add(1);
             }
             if Self::ready(&state) {
+                state.published = true;
                 (state.callback.take(), Some(Self::report(&state)))
             } else {
                 (None, None)
@@ -407,6 +410,7 @@ impl ScopeCompletion {
         let (callback, report) = {
             let mut state = lock(&self.state);
             if Self::ready(&state) {
+                state.published = true;
                 (state.callback.take(), Some(Self::report(&state)))
             } else {
                 (None, None)

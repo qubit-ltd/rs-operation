@@ -262,6 +262,106 @@ fn test_retained_cleanup_uses_reservation_after_scope_end() {
 }
 
 #[test]
+fn test_async_cleanup_transfer_receipt_survives_scope_sealing() {
+    struct TransferCleanup(Arc<Mutex<Option<crate::v02::report::TransferReceipt>>>);
+    impl AsyncCleanup<String> for TransferCleanup {
+        fn cleanup(self: Arc<Self>, _resource: String, _context: CleanupContext) -> CleanupFuture<String> {
+            let receipt = Arc::clone(&self.0);
+            Box::pin(async move {
+                crate::v02::resource::CleanupOutcome::Transferred(
+                    receipt.lock().unwrap().take().expect("transfer receipt was installed"),
+                )
+            })
+        }
+    }
+
+    let (scope, cleanup, _manager_id) = scope_with_manager();
+    let expected = Arc::new(Mutex::new(None));
+    let resource = scope
+        .manage_with(
+            String::from("transferred owner"),
+            Arc::new(TransferCleanup(Arc::clone(&expected))),
+        )
+        .unwrap();
+    let receipt =
+        crate::v02::report::TransferReceipt::new(resource.id(), scope.id(), ResourceScopeId::new_unique(), 901);
+    *expected.lock().unwrap() = Some(receipt.clone());
+    let report_slot = Arc::new(Mutex::new(None));
+    let observed = Arc::clone(&report_slot);
+    scope.set_settlement_callback(Box::new(move |report| *observed.lock().unwrap() = Some(report)));
+    drop(resource);
+    scope.end();
+
+    let executor = executor();
+    cleanup.run_all(&executor);
+    executor.poll_async_turn();
+    executor.shutdown().wait().unwrap();
+    let report = report_slot.lock().unwrap().take().expect("scope should settle");
+    assert_eq!(report.transfers_total, 1);
+    assert_eq!(report.transfers.as_ref(), &[receipt]);
+}
+
+#[test]
+fn test_async_cleanup_transfer_is_reported_in_operation_settlement() {
+    struct TransferCleanup(Arc<Mutex<Option<crate::v02::report::TransferReceipt>>>);
+    impl AsyncCleanup<usize> for TransferCleanup {
+        fn cleanup(self: Arc<Self>, _resource: usize, _context: CleanupContext) -> CleanupFuture<usize> {
+            let receipt = Arc::clone(&self.0);
+            Box::pin(async move {
+                crate::v02::resource::CleanupOutcome::Transferred(
+                    receipt
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .expect("receipt installed before cleanup"),
+                )
+            })
+        }
+    }
+
+    let manager =
+        crate::v02::manager::core::OperationManager::new(crate::v02::report::ManagerOptions::default()).unwrap();
+    let pending_receipt = Arc::new(Mutex::new(None));
+    let expected_receipt = Arc::new(Mutex::new(None));
+    let cleanup_receipt = Arc::clone(&pending_receipt);
+    let assertion_receipt = Arc::clone(&expected_receipt);
+    let completion = manager
+        .run_and_settle(crate::v02::report::OperationOptions::default(), move |scope| {
+            let resources = scope
+                .resource_scope(crate::v02::report::ResourceScopeOptions { capacity: 1 })
+                .unwrap();
+            let resource = resources
+                .manage_with(37usize, Arc::new(TransferCleanup(Arc::clone(&cleanup_receipt))))
+                .unwrap();
+            let receipt = crate::v02::report::TransferReceipt::new(
+                resource.id(),
+                resources.id(),
+                ResourceScopeId::new_unique(),
+                902,
+            );
+            *cleanup_receipt.lock().unwrap() = Some(receipt.clone());
+            *assertion_receipt.lock().unwrap() = Some(receipt);
+            drop(resource);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+
+    let receipt = expected_receipt.lock().unwrap().take().expect("receipt installed");
+    assert_eq!(
+        completion.settlement.status,
+        crate::v02::report::SettlementStatus::Transferred
+    );
+    assert_eq!(completion.settlement.transferred_count, 1);
+    assert_eq!(completion.settlement.transfers.as_ref(), &[receipt]);
+    assert!(!completion.settlement.all_released());
+    let shutdown = manager
+        .request_shutdown(crate::v02::report::ShutdownMode::Drain)
+        .wait()
+        .unwrap();
+    assert_eq!(shutdown.snapshot.cleaning_resources, 0);
+}
+
+#[test]
 fn test_settlement_callback_waits_for_real_cleanup_completion() {
     struct Probe(Arc<Atomic<usize>>);
     impl Drop for Probe {
