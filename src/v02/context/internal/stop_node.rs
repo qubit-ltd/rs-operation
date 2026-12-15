@@ -13,12 +13,15 @@ use std::sync::Weak;
 use super::StopState;
 use super::lock;
 use crate::v02::internal::notify::wake_isolated;
+use crate::v02::operation::OperationCore;
 use crate::v02::report::StopReason;
 
 /// A cancellation node shared with its descendants.
 pub(in crate::v02::context) struct StopNode {
     /// Stop reason, descendant references, and observers for this node.
     pub(in crate::v02::context) state: Mutex<StopState>,
+    /// Operation facts updated when this node accepts the first stop.
+    operation: Mutex<Option<Weak<OperationCore>>>,
 }
 
 impl StopNode {
@@ -31,7 +34,31 @@ impl StopNode {
                 waiters: Vec::new(),
                 next_waiter: 1,
             }),
+            operation: Mutex::new(None),
         })
+    }
+
+    /// Binds operation facts and catches up with a stop accepted earlier.
+    ///
+    /// # Parameters
+    ///
+    /// - `operation`: The core whose lifecycle facts this node updates.
+    pub(in crate::v02::context) fn bind_operation(&self, operation: &Arc<OperationCore>) {
+        *lock(&self.operation) = Some(Arc::downgrade(operation));
+        if let Some(reason) = self.reason() {
+            self.record_operation_stop(reason);
+        }
+    }
+
+    /// Records this node's accepted stop in the linked operation core.
+    ///
+    /// # Parameters
+    ///
+    /// - `reason`: The first stop reason accepted by this node.
+    fn record_operation_stop(&self, reason: StopReason) {
+        if let Some(operation) = lock(&self.operation).as_ref().and_then(Weak::upgrade) {
+            operation.record_stop_reason(reason);
+        }
     }
 
     /// Returns the first stop reason recorded for this node, if any.
@@ -57,6 +84,7 @@ impl StopNode {
             let waiters = std::mem::take(&mut state.waiters);
             (children, waiters)
         };
+        self.record_operation_stop(reason);
         for (_, waiter) in waiters {
             wake_isolated(waiter);
         }

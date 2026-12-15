@@ -106,14 +106,16 @@ impl<T, E> StateCell<T, E> {
     /// pending or a stop request has already been accepted.
     pub(crate) fn publish(&self, outcome: OperationOutcome<T, E>) -> Result<(), OperationOutcome<T, E>> {
         let mut state = lock(&self.state);
-        if !matches!(state.result, ResultSlot::Pending) || state.stop.is_some() {
+        if !matches!(state.result, ResultSlot::Pending) {
             drop(state);
             return Err(outcome);
         }
         if matches!(&outcome, OperationOutcome::Succeeded(_)) {
             state.success_published = true;
         }
-        if let OperationOutcome::Stopped(report) = &outcome {
+        if let OperationOutcome::Stopped(report) = &outcome
+            && state.stop.is_none()
+        {
             state.stop = Some(report.clone());
         }
         state.result = ResultSlot::Ready(outcome);
@@ -124,8 +126,8 @@ impl<T, E> StateCell<T, E> {
 
     /// Accepts the first stop unless success or an earlier stop already won.
     ///
-    /// An accepted stop fills a pending result slot with a stopped outcome and
-    /// wakes readers. It does not replace an outcome that is already ready.
+    /// An accepted stop records lifecycle metadata without publishing an
+    /// outcome; the operation publishes its resolved outcome after execution.
     ///
     /// # Parameters
     ///
@@ -145,9 +147,6 @@ impl<T, E> StateCell<T, E> {
             } else {
                 let report = StopReport { reason, accepted_at };
                 state.stop = Some(report.clone());
-                if matches!(state.result, ResultSlot::Pending) {
-                    state.result = ResultSlot::Ready(OperationOutcome::Stopped(report));
-                }
                 true
             }
         };

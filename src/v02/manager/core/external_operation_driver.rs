@@ -311,6 +311,9 @@ pub async fn drive_external<T, E, P>(
             }
         }
         if typed_poll_done && !published && (!activated || summary_poll_done || typed_poll_failed) {
+            // The business outcome is final once it and its required summary
+            // are collected; input release and settlement may still be pending.
+            scope_core_for_settlement.mark_body_finished();
             if activated {
                 let expected = typed.as_ref().map(|value| child_outcome_summary(operation_id, value));
                 if summary_poll_failed

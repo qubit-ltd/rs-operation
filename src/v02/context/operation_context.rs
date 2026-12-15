@@ -14,6 +14,7 @@ use super::StopNode;
 use super::StopSignal;
 use super::lock;
 use super::validate_clock;
+use crate::v02::operation::OperationCore;
 use crate::v02::protocol::BudgetPolicy;
 use crate::v02::protocol::ClockSource;
 use crate::v02::protocol::Deadline;
@@ -65,6 +66,14 @@ impl Clone for OperationContext {
 }
 
 impl OperationContext {
+    /// Links accepted stops to the operation's observable lifecycle facts.
+    ///
+    /// # Parameters
+    ///
+    /// - `operation`: The core receiving accepted stop reports.
+    pub(crate) fn bind_operation_core(&self, operation: &Arc<OperationCore>) {
+        self.node.bind_operation(operation);
+    }
     /// Constructs a root context after validating its clock and deadline.
     ///
     /// # Parameters

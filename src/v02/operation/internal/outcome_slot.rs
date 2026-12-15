@@ -133,7 +133,6 @@ impl<T, E> OutcomeSlot<T, E> {
         if let Some(report) = self.cell.stop_report() {
             self.core.record_stop(report);
         }
-        self.core.mark_available();
         true
     }
 
@@ -228,7 +227,7 @@ impl<T, E> OutcomeSlot<T, E> {
     ///
     /// The accepted stop request, if one was recorded.
     pub(crate) fn stop_report(&self) -> Option<StopReport> {
-        self.cell.stop_report()
+        self.cell.stop_report().or_else(|| self.core.stop_report())
     }
 
     /// Records outcome delivery and invokes the installed handoff callback.

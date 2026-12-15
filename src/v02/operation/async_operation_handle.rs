@@ -104,14 +104,17 @@ impl<T: Send + 'static, E: Send + 'static> AsyncOperationHandle<T, E> {
     #[must_use]
     pub fn request_stop(&self, reason: StopReason) -> StopRequestStatus {
         let parts = self.parts();
+        if parts.core.stop_report().is_some() {
+            return StopRequestStatus::AlreadyRequested;
+        }
         if parts.core.execution() == ExecutionPhase::Finished {
             return StopRequestStatus::AlreadyFinished;
         }
-        if parts.slot.stop_report().is_some() {
-            return StopRequestStatus::AlreadyRequested;
+        parts.stop.request_stop(reason);
+        if let Some(report) = parts.core.stop_report() {
+            let _ = parts.slot.request_stop(report.reason);
         }
-        if parts.slot.request_stop(reason) {
-            parts.stop.request_stop(reason);
+        if parts.core.stop_report().is_some() {
             StopRequestStatus::Accepted
         } else if parts.slot.stop_report().is_some() {
             StopRequestStatus::AlreadyRequested
@@ -233,8 +236,11 @@ impl<T: Send + 'static, E: Send + 'static> Drop for AsyncOperationHandle<T, E> {
         let Some(parts) = self.parts.take() else {
             return;
         };
-        if parts.core.execution() != ExecutionPhase::Finished && parts.slot.request_stop(StopReason::UserCancelled) {
+        if parts.core.execution() != ExecutionPhase::Finished && parts.core.stop_report().is_none() {
             parts.stop.request_stop(StopReason::UserCancelled);
+            if let Some(report) = parts.core.stop_report() {
+                let _ = parts.slot.request_stop(report.reason);
+            }
         }
         parts.slot.discard();
     }

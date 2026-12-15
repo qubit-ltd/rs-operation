@@ -784,8 +784,6 @@ fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcom
         StopRequestStatus::Accepted
     );
     prepared.release_outcome();
-    let (handle, outcome) = wait_outcome_return_handle_bounded(handle, "stopped external outcome");
-    assert!(matches!(outcome, OperationOutcome::Stopped(_)));
     outcome_ready_rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("driver must reach the Ready outcome poll");
@@ -797,6 +795,8 @@ fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcom
     let (ready, changed) = &*outcome_ready_proceed;
     *ready.lock().unwrap() = true;
     changed.notify_all();
+    let (handle, outcome) = wait_outcome_return_handle_bounded(handle, "stopped external outcome");
+    assert!(matches!(outcome, OperationOutcome::Stopped(_)));
     assert_eq!(prepared.activated.load_seq_cst(), 1);
     assert!(prepared.release_polls.load_seq_cst() >= 1);
     let polls_without_release = prepared.release_polls.load_seq_cst();
@@ -1029,8 +1029,6 @@ fn test_parent_close_during_bind_keeps_claimed_child_tracked_and_stopped() {
         StopRequestStatus::Accepted
     );
     close_parent_tx.send(()).unwrap();
-    let parent_outcome = parent.wait_outcome().unwrap();
-    assert!(matches!(parent_outcome, OperationOutcome::Stopped(_)));
     let (ready, changed) = &*proceed;
     *ready.lock().unwrap() = true;
     changed.notify_all();
@@ -1039,6 +1037,8 @@ fn test_parent_close_during_bind_keeps_claimed_child_tracked_and_stopped() {
         move || format!("parent={:?}", observer.snapshot())
     })
     .expect("a claimed child remains accepted while parent closes");
+    let parent_outcome = parent.wait_outcome().unwrap();
+    assert!(matches!(parent_outcome, OperationOutcome::ChildFailed(_)));
     assert!(matches!(child.wait_outcome().unwrap(), OperationOutcome::Stopped(_)));
     assert_eq!(prepared.activated.load_seq_cst(), 0);
     assert_eq!(prepared.abandon_calls.load_seq_cst(), 1);

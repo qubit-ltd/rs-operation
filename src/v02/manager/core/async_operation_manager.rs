@@ -346,6 +346,7 @@ impl AsyncOperationManager {
                     context.finish();
                 }
                 if !early_published_for_runner.load() {
+                    let callback_scope = Arc::clone(&scope_core);
                     scope_core.on_outcomes_ready(move || {
                         let outcome = match result {
                             Ok(()) => OperationOutcome::ExecutionFailed(crate::v02::report::ExecutionFailure {
@@ -363,6 +364,7 @@ impl AsyncOperationManager {
                                 })
                             }
                         };
+                        let outcome = callback_scope.resolve_typed_outcome(outcome);
                         let summary = child_outcome_summary(operation_id, &outcome);
                         control.publish_outcome(summary.clone());
                         if let Some(parent) = parent {
