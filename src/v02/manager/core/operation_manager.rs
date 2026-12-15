@@ -279,6 +279,19 @@ impl OperationManager {
         &self,
         options: crate::v02::report::GroupOptions,
     ) -> Result<crate::v02::manager::group::OperationGroup, crate::v02::report::ManagerCreateError> {
+        if !self.core.accepts_new_groups() {
+            return Err(crate::v02::report::ManagerCreateError::InvalidOptions {
+                field: "manager.closed",
+            });
+        }
+        let groups = match &self.target {
+            SubmissionTarget::Root { groups } | SubmissionTarget::Parent { groups, .. } => groups,
+        };
+        if groups.len() >= self.core.max_groups_per_operation {
+            return Err(crate::v02::report::ManagerCreateError::InvalidOptions {
+                field: "max_groups_per_operation",
+            });
+        }
         crate::v02::manager::group::OperationGroup::new(self.clone(), options)
     }
 

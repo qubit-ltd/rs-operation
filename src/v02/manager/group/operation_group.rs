@@ -409,6 +409,7 @@ mod tests {
     use crate::v02::report::CleanupFailure;
     use crate::v02::report::CleanupStage;
     use crate::v02::report::DiagnosticSummary;
+    use crate::v02::report::ManagerCreateError;
     use crate::v02::report::ManagerId;
     use crate::v02::report::ManagerOptions;
     use crate::v02::report::OperationOutcome;
@@ -422,6 +423,23 @@ mod tests {
     use crate::v02::resource::CleanupFuture;
     use crate::v02::resource::CleanupOutcome;
     use crate::v02::resource::RecoveryStore;
+
+    #[test]
+    fn test_group_creation_obeys_bound_view_group_limit() {
+        let manager = OperationManager::new(ManagerOptions {
+            max_groups_per_operation: 1,
+            ..ManagerOptions::default()
+        })
+        .unwrap();
+        let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
+        assert!(matches!(
+            group.manager.group(GroupOptions { capacity: 1 }),
+            Err(ManagerCreateError::InvalidOptions {
+                field: "max_groups_per_operation"
+            })
+        ));
+        manager.close_admission();
+    }
 
     struct FailCleanup;
 

@@ -85,6 +85,22 @@ fn test_stopped_operation_scope_rejects_resource_admission_with_original_value()
             assert_eq!(scope.context().stop_reason(), Some(StopReason::UserCancelled));
 
             assert!(matches!(scope.reserve_resource(), Err(ResourceCapacityError::Stopped)));
+            assert!(matches!(
+                scope.resource_scope(crate::v02::report::ResourceScopeOptions { capacity: 1 }),
+                Err(crate::v02::report::ResourceScopeError::Stopped)
+            ));
+            let stopped_key = ResourceKey::<String> {
+                manager: ManagerId::new_unique(),
+                scope: ResourceScopeId::new_unique(),
+                slot: 0,
+                generation: 0,
+                type_id: std::any::TypeId::of::<String>(),
+                marker: std::marker::PhantomData,
+            };
+            assert!(matches!(
+                scope.get_resource(stopped_key),
+                Err(ResourceLookupError::Stopped)
+            ));
             let error = match scope.manage(String::from("rejected")) {
                 Ok(_) => panic!("stopped scope must reject resource admission"),
                 Err(error) => error,

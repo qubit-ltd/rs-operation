@@ -8,6 +8,9 @@
 
 //! Bounded execution engines for the staged 0.2 API.
 
+mod cleanup_async_permit;
+mod cleanup_concurrency;
+mod cleanup_concurrency_permit;
 mod cleanup_executor;
 mod cleanup_permit;
 mod executor_create_error;
@@ -22,6 +25,9 @@ mod submit_failure;
 mod thread_pool_executor;
 mod thread_pool_permit;
 
+pub(crate) use cleanup_async_permit::CleanupAsyncPermit;
+pub(crate) use cleanup_concurrency::CleanupConcurrency;
+pub(crate) use cleanup_concurrency_permit::CleanupConcurrencyPermit;
 pub(crate) use cleanup_executor::CleanupExecutor;
 pub(crate) use cleanup_permit::CleanupPermit;
 pub(crate) use executor_create_error::ExecutorCreateError;

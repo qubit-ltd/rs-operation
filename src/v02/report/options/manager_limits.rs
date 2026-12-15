@@ -29,7 +29,8 @@ pub struct ManagerLimits {
     pub unconsumed_outcomes: usize,
     /// Maximum cleanup jobs running concurrently.
     pub cleanup_concurrency: usize,
-    /// Maximum diagnostic events retained by the manager.
+    /// Maximum diagnostic events retained per operation in each diagnostic
+    /// detail array independently.
     pub diagnostic_events: usize,
 }
 

@@ -184,6 +184,15 @@ impl ManagerCore {
         matches!(lock(&self.state).phase, ManagerPhase::Open | ManagerPhase::Draining)
     }
 
+    /// Reports whether this manager can create another group view.
+    ///
+    /// # Returns
+    ///
+    /// `true` while manager admission remains open.
+    pub(crate) fn accepts_new_groups(&self) -> bool {
+        lock(&self.state).phase == ManagerPhase::Open
+    }
+
     /// Creates the root sync view sharing this coordinator.
     ///
     /// # Returns
@@ -979,6 +988,9 @@ impl ManagerCore {
         }
         if !owner.is_open() {
             return Err(crate::v02::report::ResourceScopeError::ScopeEnded);
+        }
+        if owner.is_stopped() {
+            return Err(crate::v02::report::ResourceScopeError::Stopped);
         }
         let scope_permit = owner
             .capacity()

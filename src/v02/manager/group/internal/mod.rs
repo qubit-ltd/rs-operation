@@ -8,6 +8,7 @@
 
 mod group_core;
 mod group_lease;
+mod group_lease_state;
 mod group_permit;
 mod group_state;
 

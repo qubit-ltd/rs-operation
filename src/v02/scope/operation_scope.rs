@@ -218,6 +218,9 @@ impl OperationScope {
         &self,
         key: crate::v02::resource::ResourceKey<T>,
     ) -> Result<crate::v02::resource::ResourceRef<T>, crate::v02::report::ResourceLookupError> {
+        if self.core.is_stopped() {
+            return Err(crate::v02::report::ResourceLookupError::Stopped);
+        }
         self.core.resource_scope().get_resource(key)
     }
 
