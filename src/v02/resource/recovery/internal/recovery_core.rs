@@ -481,15 +481,13 @@ impl RecoveryCore {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::error::Error;
     use std::fmt::Display;
     use std::fmt::Formatter;
     use std::future::ready;
     use std::sync::Arc;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use super::RecoveryCore;
     use crate::v02::report::CleanupFailure;
@@ -500,7 +498,7 @@ mod tests {
     use crate::v02::resource::recovery::RecoveryAction;
     use crate::v02::resource::recovery::RecoveryFuture;
 
-    struct PanicOnDropError(Arc<AtomicUsize>);
+    struct PanicOnDropError(Arc<Atomic<usize>>);
 
     impl std::fmt::Debug for PanicOnDropError {
         fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
@@ -518,7 +516,7 @@ mod tests {
 
     impl Drop for PanicOnDropError {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("diagnostic source drop panic");
         }
     }
@@ -526,7 +524,7 @@ mod tests {
     fn failure_with_panicking_source(
         resource_id: ResourceId,
         sequence: usize,
-        drops: &Arc<AtomicUsize>,
+        drops: &Arc<Atomic<usize>>,
     ) -> CleanupFailure {
         CleanupFailure {
             resource_id,
@@ -544,16 +542,16 @@ mod tests {
         }
     }
 
-    struct PanicOnDropOwner(Arc<AtomicUsize>);
+    struct PanicOnDropOwner(Arc<Atomic<usize>>);
 
     impl Drop for PanicOnDropOwner {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("owner wrapper drop panic");
         }
     }
 
-    struct PanicOnDropAction(Arc<AtomicUsize>);
+    struct PanicOnDropAction(Arc<Atomic<usize>>);
 
     impl RecoveryAction for PanicOnDropAction {
         fn retry(&self, _payload: crate::v02::resource::recovery::RecoveryPayload) -> RecoveryFuture {
@@ -563,7 +561,7 @@ mod tests {
 
     impl Drop for PanicOnDropAction {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
             panic!("action wrapper drop panic");
         }
     }
@@ -653,7 +651,7 @@ mod tests {
     fn test_recovery_finalization_success_clears_panicking_history() {
         let resource_id = ResourceId::new(ManagerId::from_raw(1), 2, 3);
         let core = Arc::new(RecoveryCore::new(vec![resource_id], Arc::new(()), Arc::new(NoopAction)));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let failed_attempt = core.try_retry().expect("retry should be admitted");
         failed_attempt.finish(Err(failure_with_panicking_source(resource_id, 0, &drops)));
         drop(failed_attempt);
@@ -664,7 +662,7 @@ mod tests {
         }));
 
         assert!(result.is_ok(), "diagnostic source panic must not escape finalization");
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert_eq!(core.snapshot().phase, crate::v02::report::RecoveryPhase::Resolved);
         assert!(core.snapshot().last_failures.is_empty());
         assert_eq!(core.snapshot().failures_total, 0);
@@ -717,8 +715,8 @@ mod tests {
     #[test]
     fn test_recovery_finalization_isolates_last_owner_and_action_drops() {
         let resource_id = ResourceId::new(ManagerId::from_raw(1), 2, 3);
-        let owner_drops = Arc::new(AtomicUsize::new(0));
-        let action_drops = Arc::new(AtomicUsize::new(0));
+        let owner_drops = Arc::new(Atomic::<usize>::new(0));
+        let action_drops = Arc::new(Atomic::<usize>::new(0));
         let core = Arc::new(RecoveryCore::new(
             vec![resource_id],
             Arc::new(PanicOnDropOwner(Arc::clone(&owner_drops))),
@@ -731,8 +729,8 @@ mod tests {
         }));
 
         assert!(finish.is_ok(), "last owner/action Drop must not escape finish");
-        assert_eq!(owner_drops.load(Ordering::SeqCst), 1);
-        assert_eq!(action_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(owner_drops.load_seq_cst(), 1);
+        assert_eq!(action_drops.load_seq_cst(), 1);
         assert_eq!(core.snapshot().phase, crate::v02::report::RecoveryPhase::Resolved);
         assert_eq!(
             attempt.wait().expect("finish should publish its report").recovery.phase,
@@ -744,7 +742,7 @@ mod tests {
     fn test_recovery_finalization_eviction_keeps_reportable_history() {
         let resource_id = ResourceId::new(ManagerId::from_raw(1), 2, 3);
         let core = Arc::new(RecoveryCore::new(vec![resource_id], Arc::new(()), Arc::new(NoopAction)));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         for sequence in 0..64 {
             let attempt = core.try_retry().expect("retry should be admitted");
             let failure = if sequence == 0 {
@@ -766,7 +764,7 @@ mod tests {
         );
         let report = attempt.wait().expect("completed attempt report should be published");
         let snapshot = core.snapshot();
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert_eq!(report.recovery.phase, crate::v02::report::RecoveryPhase::Pending);
         assert_eq!(report.recovery.last_failures.len(), 64);
         assert_eq!(report.recovery.failures_total, 65);
@@ -782,14 +780,14 @@ mod tests {
         if std::env::var_os("OP008_MULTIPLE_PANICKING_SOURCES_CHILD").is_some() {
             let resource_id = ResourceId::new(ManagerId::from_raw(1), 2, 3);
             let core = Arc::new(RecoveryCore::new(vec![resource_id], Arc::new(()), Arc::new(NoopAction)));
-            let drops = Arc::new(AtomicUsize::new(0));
+            let drops = Arc::new(Atomic::<usize>::new(0));
             for sequence in 0..2 {
                 let attempt = core.try_retry().expect("retry should be admitted");
                 attempt.finish(Err(failure_with_panicking_source(resource_id, sequence, &drops)));
             }
             let attempt = core.try_retry().expect("retry should be admitted");
             attempt.finish(Ok(()));
-            assert_eq!(drops.load(Ordering::SeqCst), 2);
+            assert_eq!(drops.load_seq_cst(), 2);
             return;
         }
 
@@ -868,7 +866,7 @@ mod tests {
 
     struct LockCheckingError {
         core: Weak<RecoveryCore>,
-        lock_was_available_on_drop: Arc<AtomicBool>,
+        lock_was_available_on_drop: Arc<Atomic<bool>>,
     }
 
     impl std::fmt::Debug for LockCheckingError {
@@ -889,7 +887,7 @@ mod tests {
         fn drop(&mut self) {
             let lock_was_available = self.core.upgrade().is_some_and(|core| core.state.try_lock().is_ok());
             self.lock_was_available_on_drop
-                .store(lock_was_available, Ordering::SeqCst);
+                .store_seq_cst(lock_was_available);
         }
     }
 
@@ -897,7 +895,7 @@ mod tests {
     fn test_evicted_error_is_dropped_after_state_unlock() {
         let resource_id = ResourceId::new(ManagerId::from_raw(1), 2, 3);
         let core = Arc::new(RecoveryCore::new(vec![resource_id], Arc::new(()), Arc::new(NoopAction)));
-        let lock_was_available_on_drop = Arc::new(AtomicBool::new(false));
+        let lock_was_available_on_drop = Arc::new(Atomic::new(false));
         {
             let mut state = super::lock(&core.state);
             state.append_failure(CleanupFailure {
@@ -917,7 +915,7 @@ mod tests {
         attempt.finish(Err(failure(resource_id, 65)));
         drop(attempt);
         assert!(
-            lock_was_available_on_drop.load(Ordering::SeqCst),
+            lock_was_available_on_drop.load_seq_cst(),
             "evicted source destructor should be able to acquire the recovery state lock"
         );
     }

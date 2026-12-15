@@ -64,6 +64,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -418,7 +419,7 @@ mod tests {
         let receiver_scope = ResourceScopeId::new_unique();
         let holder = Arc::new(std::sync::Mutex::new(None::<Arc<CleanupTransferReceiver>>));
         let callback_holder = Arc::clone(&holder);
-        let callbacks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let callbacks = Arc::new(Atomic::<usize>::new(0));
         let callback_count = Arc::clone(&callbacks);
         let receiver = Arc::new(
             CleanupTransferReceiver::new_with_receipt_callback(
@@ -429,7 +430,7 @@ mod tests {
                 move |receipt| {
                     let receiver = callback_holder.lock().unwrap().as_ref().unwrap().clone();
                     assert!(receiver.contains(receipt.resource()));
-                    callback_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    callback_count.seq_cst().fetch_add(1_usize);
                 },
             )
             .unwrap(),
@@ -441,13 +442,13 @@ mod tests {
             Err(_) => panic!("open receiver should accept transfer"),
         };
         assert_eq!(receipt.resource(), resource);
-        assert_eq!(callbacks.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(callbacks.load_seq_cst(), 1);
 
         let second = ResourceId::new(manager, 20, 1);
         let job: Box<dyn CleanupJob> = Box::new(DropOnSchedule(mpsc::channel().0));
         let (error, _job) = receiver.accept(second, source_scope, job).unwrap_err();
         assert_eq!(error, CleanupTransferError::Full);
-        assert_eq!(callbacks.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(callbacks.load_seq_cst(), 1);
     }
 
     #[test]
@@ -474,7 +475,7 @@ mod tests {
     #[test]
     fn test_unconfirmed_async_panic_keeps_owner_and_has_no_evidence() {
         let executor = executor();
-        let dropped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let dropped = Arc::new(Atomic::<usize>::new(0));
         let resource = ProbeResource(Arc::clone(&dropped));
         let policy: Arc<dyn AsyncCleanup<ProbeResource>> = Arc::new(PanicProbeCleanup);
         let completion = Arc::new(std::sync::Mutex::new(None));
@@ -486,7 +487,7 @@ mod tests {
         );
         assert!(Box::new(job).schedule(Arc::clone(&executor)).is_ok());
         assert_eq!(executor.poll_async_turn(), 1);
-        assert_eq!(dropped.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(dropped.load_seq_cst(), 0);
         let completion = completion.lock().unwrap().take().unwrap();
         assert!(completion.outcome.is_none());
         assert!(completion.evidence.is_none());
@@ -540,10 +541,10 @@ mod tests {
         }
     }
 
-    struct ProbeResource(Arc<std::sync::atomic::AtomicUsize>);
+    struct ProbeResource(Arc<Atomic<usize>>);
     impl Drop for ProbeResource {
         fn drop(&mut self) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
         }
     }
 }

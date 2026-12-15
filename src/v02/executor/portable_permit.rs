@@ -6,10 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
 
 use super::PortableInner;
 use super::PortableTask;
@@ -46,8 +46,8 @@ impl PortablePermit {
         let task = Arc::new(PortableTask {
             executor: Arc::downgrade(&self.inner),
             future: Mutex::new(Some(Box::pin(future))),
-            queued: AtomicBool::new(true),
-            completed: AtomicBool::new(false),
+            queued: Atomic::new(true),
+            completed: Atomic::new(false),
         });
         state.active.push(Arc::clone(&task));
         state.ready.push_back(Arc::clone(&task));

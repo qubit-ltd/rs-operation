@@ -48,14 +48,13 @@ use crate::v02::report::RecoveryStoreOptions;
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::fmt::Display;
     use std::fmt::Formatter;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -73,7 +72,7 @@ mod tests {
     use crate::v02::report::ManagerId;
     use crate::v02::report::ResourceId;
 
-    struct PanicOnDropError(Arc<AtomicUsize>);
+    struct PanicOnDropError(Arc<Atomic<usize>>);
 
     impl std::fmt::Debug for PanicOnDropError {
         fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
@@ -91,12 +90,12 @@ mod tests {
 
     impl Drop for PanicOnDropError {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
             panic!("diagnostic source drop panic");
         }
     }
 
-    fn failure_with_panicking_source(resource_id: ResourceId, drops: &Arc<AtomicUsize>) -> CleanupFailure {
+    fn failure_with_panicking_source(resource_id: ResourceId, drops: &Arc<Atomic<usize>>) -> CleanupFailure {
         CleanupFailure {
             resource_id,
             stage: CleanupStage::Drop,
@@ -116,7 +115,7 @@ mod tests {
     }
 
     struct FailOnce {
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
         resource_id: ResourceId,
     }
     impl RecoveryAction for FailOnce {
@@ -124,7 +123,7 @@ mod tests {
             &self,
             _payload: Arc<dyn std::any::Any + Send + Sync>,
         ) -> Pin<Box<dyn Future<Output = Result<(), CleanupFailure>> + Send + 'static>> {
-            let fail = self.calls.fetch_add(1, Ordering::SeqCst) == 0;
+            let fail = self.calls.seq_cst().fetch_add(1_usize) == 0;
             Box::pin(std::future::ready(if fail {
                 Err(CleanupFailure {
                     resource_id: self.resource_id,
@@ -151,7 +150,7 @@ mod tests {
             Arc::new(()),
             Arc::new(GateAction(Arc::clone(&gate))),
         ));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let failed = core.try_retry().expect("retry should be admitted");
         failed.finish(Err(failure_with_panicking_source(resource_id, &drops)));
         let first_report = failed.wait().unwrap();
@@ -159,16 +158,16 @@ mod tests {
         drop(first_report);
         drop(failed);
 
-        let terminal_calls = Arc::new(AtomicUsize::new(0));
+        let terminal_calls = Arc::new(Atomic::<usize>::new(0));
         let callback_count = Arc::clone(&terminal_calls);
         core.set_terminal_callback(Arc::new(move |present| {
             assert!(!present);
-            callback_count.fetch_add(1, Ordering::SeqCst);
+            callback_count.seq_cst().fetch_add(1_usize);
         }));
 
         let attempt = core.try_retry().expect("retry should be admitted");
         let observer = attempt.as_async();
-        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes = Arc::new(Atomic::<usize>::new(0));
         let waker = Waker::from(Arc::new(WakeCounter(Arc::clone(&wakes))));
         let mut context = Context::from_waker(&waker);
         let mut wait = Box::pin(observer.wait());
@@ -194,10 +193,10 @@ mod tests {
         );
         assert!(sync_report.recovery.last_failures.is_empty());
         assert_eq!(sync_report.recovery.failures_total, 0);
-        assert_eq!(terminal_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(terminal_calls.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(
-            wakes.load(Ordering::SeqCst) > 0,
+            wakes.load_seq_cst() > 0,
             "completion should wake the pending observer"
         );
     }
@@ -215,7 +214,7 @@ mod tests {
             Arc::new(()),
             Arc::new(GateAction(Arc::clone(&gate))),
         ));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let failed = core.try_retry().expect("initial retry should be admitted");
         failed.finish(Err(failure_with_panicking_source(resource_id, &drops)));
         drop(failed.wait().expect("initial report should be available"));
@@ -229,10 +228,10 @@ mod tests {
         let attempt = store.try_retry(id).expect("store retry should be admitted");
         let mut observer = Box::pin(attempt.wait_async());
         let mut shutdown_observer = Box::pin(shutdown.wait_async());
-        let attempt_wakes = Arc::new(AtomicUsize::new(0));
+        let attempt_wakes = Arc::new(Atomic::<usize>::new(0));
         let attempt_waker = Waker::from(Arc::new(WakeCounter(Arc::clone(&attempt_wakes))));
         let mut attempt_context = Context::from_waker(&attempt_waker);
-        let shutdown_wakes = Arc::new(AtomicUsize::new(0));
+        let shutdown_wakes = Arc::new(Atomic::<usize>::new(0));
         let shutdown_waker = Waker::from(Arc::new(WakeCounter(Arc::clone(&shutdown_wakes))));
         let mut shutdown_context = Context::from_waker(&shutdown_waker);
         assert!(observer.as_mut().poll(&mut attempt_context).is_pending());
@@ -267,13 +266,13 @@ mod tests {
         assert_eq!(report.recovery.phase, RecoveryPhase::Resolved);
         assert!(report.recovery.last_failures.is_empty());
         assert_eq!(report.recovery.failures_total, 0);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(
-            attempt_wakes.load(Ordering::SeqCst) > 0,
+            attempt_wakes.load_seq_cst() > 0,
             "worker completion should wake attempt observer"
         );
         assert!(
-            shutdown_wakes.load(Ordering::SeqCst) > 0,
+            shutdown_wakes.load_seq_cst() > 0,
             "terminal notification should wake shutdown observer"
         );
         assert!(
@@ -282,10 +281,10 @@ mod tests {
         );
     }
 
-    struct Probe(Arc<AtomicUsize>);
+    struct Probe(Arc<Atomic<usize>>);
     impl Drop for Probe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
         }
     }
 
@@ -334,25 +333,25 @@ mod tests {
         }
     }
 
-    struct WakeCounter(Arc<AtomicUsize>);
+    struct WakeCounter(Arc<Atomic<usize>>);
 
     impl Wake for WakeCounter {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
         }
     }
 
     struct FlakyCleanup {
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
         gate: Arc<Gate>,
     }
 
     struct PanicCleanup {
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
         poll: bool,
     }
     impl super::super::cleanup::AsyncCleanup<Probe> for PanicCleanup {
@@ -361,7 +360,7 @@ mod tests {
             resource: Probe,
             _context: crate::v02::context::CleanupContext,
         ) -> super::super::cleanup::CleanupFuture<Probe> {
-            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.calls.seq_cst().fetch_add(1_usize) == 0 {
                 return Box::pin(async move { ErrCleanup::failed(resource) });
             }
             if self.poll {
@@ -388,11 +387,11 @@ mod tests {
             .resource_registration()
             .unwrap();
         let policy: Arc<dyn super::super::cleanup::AsyncCleanup<Probe>> = Arc::new(PanicCleanup {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             poll,
         });
         let (payload, action) =
-            super::async_owner(resource_id, Probe(Arc::new(AtomicUsize::new(0))), policy, registration);
+            super::async_owner(resource_id, Probe(Arc::new(Atomic::<usize>::new(0))), policy, registration);
         let group = Arc::new(RecoveryCore::new(vec![resource_id], payload, action));
         let recovery_store =
             store.then(|| super::RecoveryStore::new(crate::v02::report::RecoveryStoreOptions::default()).unwrap());
@@ -409,7 +408,7 @@ mod tests {
             resource: Probe,
             _context: crate::v02::context::CleanupContext,
         ) -> super::super::cleanup::CleanupFuture<Probe> {
-            let attempt = self.calls.fetch_add(1, Ordering::SeqCst);
+            let attempt = self.calls.seq_cst().fetch_add(1_usize);
             let gate = Arc::clone(&self.gate);
             Box::pin(async move {
                 if attempt == 0 {
@@ -433,14 +432,14 @@ mod tests {
 
         let manager = ManagerId::new_unique();
         let resource_id = ResourceId::new(manager, 9, 1);
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let gate = Arc::new(Gate {
             state: Mutex::new((false, None)),
             started: started_tx,
         });
         let policy = Arc::new(FlakyCleanup {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             gate: Arc::clone(&gate),
         });
         let policy_owner = Arc::clone(&policy);
@@ -458,7 +457,7 @@ mod tests {
         let first = handle.try_retry().unwrap().wait().unwrap();
         assert_eq!(first.recovery.phase, RecoveryPhase::Pending);
         assert_eq!(handle.snapshot().attempts, 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
 
         let attempt = handle.try_retry().unwrap();
         let mut observer = Box::pin(attempt.wait_async());
@@ -468,7 +467,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(2))
             .expect("store worker starts retry");
         drop(observer);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         gate.open();
 
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -476,8 +475,8 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "store retry did not finish");
             std::thread::sleep(Duration::from_millis(2));
         }
-        assert_eq!(policy_owner.calls.load(Ordering::SeqCst), 2);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(policy_owner.calls.load_seq_cst(), 2);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(store.request_shutdown().wait_for(Duration::from_secs(2)).unwrap());
     }
 
@@ -489,14 +488,14 @@ mod tests {
         use crate::v02::report::ScopeLimits;
 
         let resource_id = ResourceId::new(ManagerId::new_unique(), 13, 1);
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let (started_tx, started_rx) = std::sync::mpsc::channel();
         let gate = Arc::new(Gate {
             state: Mutex::new((false, None)),
             started: started_tx,
         });
         let policy = Arc::new(FlakyCleanup {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             gate: Arc::clone(&gate),
         });
         let policy_owner = Arc::clone(&policy);
@@ -537,7 +536,7 @@ mod tests {
         assert!(scope_capacity.resource_registration().is_err());
         drop(driver);
 
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         let report = match observer.as_mut().poll(&mut observer_context) {
             Poll::Ready(report) => report,
             Poll::Pending => panic!("observer did not receive direct cancellation report"),
@@ -549,10 +548,10 @@ mod tests {
                 && failure.summary.as_str() == "recovery attempt execution cancelled; cleanup unconfirmed"
         }));
         assert!(scope_capacity.resource_registration().is_err());
-        assert_eq!(policy_owner.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(policy_owner.calls.load_seq_cst(), 2);
         assert!(handle.try_retry().is_err());
         drop(group);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
     }
 
     struct ErrCleanup;
@@ -756,13 +755,13 @@ mod tests {
 
     #[test]
     fn test_shutdown_notifies_when_group_resolves_before_callback_installation() {
-        struct WakeCount(AtomicUsize);
+        struct WakeCount(Atomic<usize>);
         impl Wake for WakeCount {
             fn wake(self: Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1_usize);
             }
             fn wake_by_ref(self: &Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1_usize);
             }
         }
 
@@ -779,7 +778,7 @@ mod tests {
         gate.0.wait();
         let handle = store.request_shutdown();
         let mut wait = Box::pin(handle.wait_async());
-        let wake_count = Arc::new(WakeCount(AtomicUsize::new(0)));
+        let wake_count = Arc::new(WakeCount(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake_count));
         let mut context = Context::from_waker(&waker);
         assert!(wait.as_mut().poll(&mut context).is_pending());
@@ -788,7 +787,7 @@ mod tests {
         attempt.finish(Ok(()));
         gate.1.wait();
         assert!(accepting.join().unwrap().is_ok());
-        assert!(wake_count.0.load(Ordering::SeqCst) > 0);
+        assert!(wake_count.0.load_seq_cst() > 0);
         assert!(wait.as_mut().poll(&mut context).is_ready());
     }
 
@@ -827,7 +826,7 @@ mod tests {
 
     #[test]
     fn test_cancelled_direct_retry_publishes_unconfirmed_and_retains_future() {
-        struct PendingProbe(Arc<AtomicUsize>);
+        struct PendingProbe(Arc<Atomic<usize>>);
 
         impl Future for PendingProbe {
             type Output = Result<(), CleanupFailure>;
@@ -839,11 +838,11 @@ mod tests {
 
         impl Drop for PendingProbe {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1_usize);
             }
         }
 
-        struct PendingRetry(Arc<AtomicUsize>);
+        struct PendingRetry(Arc<Atomic<usize>>);
 
         impl RecoveryAction for PendingRetry {
             fn retry(&self, _payload: Arc<dyn std::any::Any + Send + Sync>) -> super::RecoveryFuture {
@@ -851,7 +850,7 @@ mod tests {
             }
         }
 
-        struct CountWake(AtomicUsize);
+        struct CountWake(Atomic<usize>);
 
         impl Wake for CountWake {
             fn wake(self: Arc<Self>) {
@@ -859,11 +858,11 @@ mod tests {
             }
 
             fn wake_by_ref(self: &Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1_usize);
             }
         }
 
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let resource_id = ResourceId::new(ManagerId::new_unique(), 12, 1);
         let group = Arc::new(RecoveryCore::new(
             vec![resource_id],
@@ -875,8 +874,8 @@ mod tests {
         let observer_attempt = attempt.as_async();
         let mut driver = Box::pin(driver_attempt.wait());
         let mut observer = Box::pin(observer_attempt.wait());
-        let driver_wake = Arc::new(CountWake(AtomicUsize::new(0)));
-        let observer_wake = Arc::new(CountWake(AtomicUsize::new(0)));
+        let driver_wake = Arc::new(CountWake(Atomic::<usize>::new(0)));
+        let observer_wake = Arc::new(CountWake(Atomic::<usize>::new(0)));
         let driver_waker = Waker::from(Arc::clone(&driver_wake));
         let observer_waker = Waker::from(Arc::clone(&observer_wake));
         let mut driver_context = Context::from_waker(&driver_waker);
@@ -887,8 +886,8 @@ mod tests {
         assert_eq!(group.snapshot().phase, RecoveryPhase::Running);
 
         drop(driver);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
-        assert!(observer_wake.0.load(Ordering::SeqCst) > 0);
+        assert_eq!(drops.load_seq_cst(), 0);
+        assert!(observer_wake.0.load_seq_cst() > 0);
         let report = match observer.as_mut().poll(&mut observer_context) {
             Poll::Ready(report) => report,
             Poll::Pending => panic!("observer did not receive cancellation report"),
@@ -898,7 +897,7 @@ mod tests {
         assert_eq!(group.snapshot().phase, RecoveryPhase::Unconfirmed);
         assert!(group.try_retry().is_err());
         drop(group);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
     }
 
     struct PanicRetry;
@@ -917,7 +916,7 @@ mod tests {
         }
     }
 
-    struct PanicFutureDropProbe(Arc<AtomicUsize>);
+    struct PanicFutureDropProbe(Arc<Atomic<usize>>);
 
     impl Future for PanicFutureDropProbe {
         type Output = Result<(), CleanupFailure>;
@@ -929,11 +928,11 @@ mod tests {
 
     impl Drop for PanicFutureDropProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
         }
     }
 
-    struct PanicPollWithDrop(Arc<AtomicUsize>);
+    struct PanicPollWithDrop(Arc<Atomic<usize>>);
 
     impl RecoveryAction for PanicPollWithDrop {
         fn retry(&self, _payload: Arc<dyn std::any::Any + Send + Sync>) -> super::RecoveryFuture {
@@ -942,19 +941,19 @@ mod tests {
     }
 
     struct ReadyDropPanic {
-        drops: Arc<AtomicUsize>,
-        action_drops: Arc<AtomicUsize>,
+        drops: Arc<Atomic<usize>>,
+        action_drops: Arc<Atomic<usize>>,
         result: bool,
     }
 
     impl Drop for ReadyDropPanic {
         fn drop(&mut self) {
-            self.action_drops.fetch_add(1, Ordering::SeqCst);
+            self.action_drops.seq_cst().fetch_add(1_usize);
         }
     }
 
     struct ReadyDropPanicFuture {
-        drops: Arc<AtomicUsize>,
+        drops: Arc<Atomic<usize>>,
         result: bool,
     }
 
@@ -977,7 +976,7 @@ mod tests {
 
     impl Drop for ReadyDropPanicFuture {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1_usize);
             panic!("ready future drop panic");
         }
     }
@@ -991,11 +990,11 @@ mod tests {
         }
     }
 
-    struct OwnerDrop(Arc<AtomicUsize>);
+    struct OwnerDrop(Arc<Atomic<usize>>);
 
     impl Drop for OwnerDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
         }
     }
 
@@ -1003,9 +1002,9 @@ mod tests {
     fn test_recovery_ready_drop_panic_is_unconfirmed_direct_and_in_store() {
         for result in [true, false] {
             for in_store in [false, true] {
-                let drops = Arc::new(AtomicUsize::new(0));
-                let owner_drops = Arc::new(AtomicUsize::new(0));
-                let action_drops = Arc::new(AtomicUsize::new(0));
+                let drops = Arc::new(Atomic::<usize>::new(0));
+                let owner_drops = Arc::new(Atomic::<usize>::new(0));
+                let action_drops = Arc::new(Atomic::<usize>::new(0));
                 let manager = ManagerId::new_unique();
                 let group = Arc::new(RecoveryCore::new(
                     vec![ResourceId::new(manager, 13, 1)],
@@ -1043,9 +1042,9 @@ mod tests {
                 assert_eq!(report.recovery.attempts, second_report.recovery.attempts);
                 assert_eq!(report.recovery.resources, second_report.recovery.resources);
                 assert_eq!(group.snapshot().phase, RecoveryPhase::Unconfirmed);
-                assert_eq!(drops.load(Ordering::SeqCst), 1);
-                assert_eq!(owner_drops.load(Ordering::SeqCst), 0);
-                assert_eq!(action_drops.load(Ordering::SeqCst), 0);
+                assert_eq!(drops.load_seq_cst(), 1);
+                assert_eq!(owner_drops.load_seq_cst(), 0);
+                assert_eq!(action_drops.load_seq_cst(), 0);
                 assert!(group.try_retry().is_err());
                 if let Some(store) = store {
                     assert!(store.contains(group.id()));
@@ -1097,7 +1096,7 @@ mod tests {
     #[test]
     fn test_retry_poll_panic_retains_future_and_records_cleanup_failure() {
         let manager = ManagerId::new_unique();
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let group = Arc::new(RecoveryCore::new(
             vec![ResourceId::new(manager, 10, 1), ResourceId::new(manager, 11, 1)],
             Arc::new(()),
@@ -1113,9 +1112,9 @@ mod tests {
                 .iter()
                 .all(|failure| failure.stage == CleanupStage::AsyncRelease)
         );
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         drop(group);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
     }
 
     #[test]
@@ -1206,7 +1205,7 @@ mod tests {
             vec![ResourceId::new(manager, 11, 1)],
             Arc::new(()),
             Arc::new(FailOnce {
-                calls: AtomicUsize::new(0),
+                calls: Atomic::<usize>::new(0),
                 resource_id: ResourceId::new(manager, 11, 1),
             }),
         ));

@@ -49,6 +49,7 @@ pub(crate) use thread_pool_permit::ThreadPoolPermit;
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::panic::AssertUnwindSafe;
     use std::panic::catch_unwind;
@@ -56,9 +57,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Condvar;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
@@ -125,14 +123,14 @@ mod tests {
 
     struct PendingUntilWoken {
         saved: Arc<SavedWaker>,
-        polls: Arc<AtomicUsize>,
+        polls: Arc<Atomic<usize>>,
     }
 
     impl Future for PendingUntilWoken {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-            let poll = self.polls.fetch_add(1, Ordering::SeqCst);
+            let poll = self.polls.seq_cst().fetch_add(1_usize);
             if poll == 0 {
                 *self.saved.0.lock().unwrap() = Some(cx.waker().clone());
                 Poll::Pending
@@ -151,19 +149,19 @@ mod tests {
         })
         .unwrap();
         let saved = Arc::new(SavedWaker::default());
-        let polls = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(PendingUntilWoken {
             saved: Arc::clone(&saved),
             polls: Arc::clone(&polls),
         });
 
         assert_eq!(executor.poll_turn(), 1);
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 1);
         assert!(!executor.poll_once(), "a pending future must not be busy-polled");
         let late_waker = saved.0.lock().unwrap().take().unwrap();
         late_waker.wake_by_ref();
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 2);
+        assert_eq!(polls.load_seq_cst(), 2);
         assert_eq!(lock(&executor.inner.state).tasks, 0);
         late_waker.wake();
         assert!(!executor.poll_once());
@@ -172,15 +170,15 @@ mod tests {
     }
 
     struct PendingWithoutWaker {
-        polls: Arc<AtomicUsize>,
-        drops: Arc<AtomicUsize>,
+        polls: Arc<Atomic<usize>>,
+        drops: Arc<Atomic<usize>>,
     }
 
     impl Future for PendingWithoutWaker {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
-            if self.polls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.polls.seq_cst().fetch_add(1_usize) == 0 {
                 Poll::Pending
             } else {
                 Poll::Ready(())
@@ -190,21 +188,21 @@ mod tests {
 
     impl Drop for PendingWithoutWaker {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1_usize);
         }
     }
 
     struct PendingWithSavedWaker {
         saved: Arc<SavedWaker>,
-        polls: Arc<AtomicUsize>,
-        drops: Arc<AtomicUsize>,
+        polls: Arc<Atomic<usize>>,
+        drops: Arc<Atomic<usize>>,
     }
 
     impl Future for PendingWithSavedWaker {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-            let poll = self.polls.fetch_add(1, Ordering::SeqCst);
+            let poll = self.polls.seq_cst().fetch_add(1_usize);
             if poll == 0 {
                 *self.saved.0.lock().unwrap() = Some(cx.waker().clone());
                 Poll::Pending
@@ -216,7 +214,7 @@ mod tests {
 
     impl Drop for PendingWithSavedWaker {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1_usize);
         }
     }
 
@@ -228,24 +226,24 @@ mod tests {
             polls_per_turn: 8,
         })
         .unwrap();
-        let polls = Arc::new(AtomicUsize::new(0));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(PendingWithoutWaker {
             polls: Arc::clone(&polls),
             drops: Arc::clone(&drops),
         });
 
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(polls.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 0);
         let state = lock(&executor.inner.state);
         assert_eq!(state.tasks, 1);
         assert_eq!(state.active.len(), 1);
         assert!(state.ready.is_empty());
         drop(state);
         assert!(!executor.poll_once(), "pending task must not be busy-polled");
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(polls.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 0);
     }
 
     fn active_task_waker(executor: &PortableExecutor) -> Waker {
@@ -261,20 +259,20 @@ mod tests {
             polls_per_turn: 8,
         })
         .unwrap();
-        let polls = Arc::new(AtomicUsize::new(0));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(PendingWithoutWaker {
             polls: Arc::clone(&polls),
             drops: Arc::clone(&drops),
         });
 
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(polls.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 0);
         active_task_waker(&executor).wake();
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 2);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 2);
+        assert_eq!(drops.load_seq_cst(), 1);
         let state = lock(&executor.inner.state);
         assert_eq!(state.tasks, 0);
         assert!(state.active.is_empty());
@@ -289,31 +287,31 @@ mod tests {
         })
         .unwrap();
         let weak_inner = Arc::downgrade(&executor.inner);
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(PendingWithoutWaker {
-            polls: Arc::new(AtomicUsize::new(0)),
+            polls: Arc::new(Atomic::<usize>::new(0)),
             drops: Arc::clone(&drops),
         });
 
         assert!(executor.poll_once());
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         drop(executor);
 
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(weak_inner.upgrade().is_none());
     }
 
     struct PendingWhileHoldingExecutor {
         _executor: PortableExecutor,
-        polls: Arc<AtomicUsize>,
-        drops: Arc<AtomicUsize>,
+        polls: Arc<Atomic<usize>>,
+        drops: Arc<Atomic<usize>>,
     }
 
     impl Future for PendingWhileHoldingExecutor {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<()> {
-            if self.polls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.polls.seq_cst().fetch_add(1_usize) == 0 {
                 Poll::Pending
             } else {
                 Poll::Ready(())
@@ -323,7 +321,7 @@ mod tests {
 
     impl Drop for PendingWhileHoldingExecutor {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1_usize);
         }
     }
 
@@ -336,8 +334,8 @@ mod tests {
         })
         .unwrap();
         let weak_inner = Arc::downgrade(&executor.inner);
-        let polls = Arc::new(AtomicUsize::new(0));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(PendingWhileHoldingExecutor {
             _executor: executor.clone(),
             polls: Arc::clone(&polls),
@@ -345,11 +343,11 @@ mod tests {
         });
 
         assert!(executor.poll_once());
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         active_task_waker(&executor).wake();
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 2);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 2);
+        assert_eq!(drops.load_seq_cst(), 1);
         drop(executor);
 
         assert!(weak_inner.upgrade().is_none());
@@ -403,10 +401,10 @@ mod tests {
             polls_per_turn: 8,
         })
         .unwrap();
-        let notifications = Arc::new(AtomicUsize::new(0));
+        let notifications = Arc::new(Atomic::<usize>::new(0));
         let observed_notifications = Arc::clone(&notifications);
         executor.set_capacity_callback(Arc::new(move || {
-            if observed_notifications.fetch_add(1, Ordering::SeqCst) == 0 {
+            if observed_notifications.seq_cst().fetch_add(1_usize) == 0 {
                 panic!("capacity callback probe");
             }
         }));
@@ -416,7 +414,7 @@ mod tests {
             .expect_err("Future destructor should propagate its panic");
         assert_eq!(panic.downcast_ref::<&str>(), Some(&"future drop probe"));
 
-        assert_eq!(notifications.load(Ordering::SeqCst), 1);
+        assert_eq!(notifications.load_seq_cst(), 1);
         let state = lock(&executor.inner.state);
         assert_eq!(state.tasks, 0);
         assert!(state.active.is_empty());
@@ -434,8 +432,8 @@ mod tests {
         })
         .unwrap();
         let saved = Arc::new(SavedWaker::default());
-        let polls = Arc::new(AtomicUsize::new(0));
-        let drops = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(PendingWithSavedWaker {
             saved: Arc::clone(&saved),
             polls: Arc::clone(&polls),
@@ -444,26 +442,26 @@ mod tests {
 
         assert!(executor.poll_once());
         drop(saved.0.lock().unwrap().take().unwrap());
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 0);
+        assert_eq!(polls.load_seq_cst(), 1);
         let state = lock(&executor.inner.state);
         assert_eq!(state.tasks, 1);
         assert_eq!(state.active.len(), 1);
         assert!(state.ready.is_empty());
         drop(state);
         assert!(!executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 1);
     }
 
     struct WakeWhilePolling {
-        polls: Arc<AtomicUsize>,
+        polls: Arc<Atomic<usize>>,
     }
 
     impl Future for WakeWhilePolling {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-            if self.polls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.polls.seq_cst().fetch_add(1_usize) == 0 {
                 cx.waker().wake_by_ref();
                 Poll::Pending
             } else {
@@ -480,15 +478,15 @@ mod tests {
             polls_per_turn: 8,
         })
         .unwrap();
-        let polls = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(WakeWhilePolling {
             polls: Arc::clone(&polls),
         });
 
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 1);
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 2);
+        assert_eq!(polls.load_seq_cst(), 2);
         let state = lock(&executor.inner.state);
         assert_eq!(state.tasks, 0);
         assert!(state.active.is_empty());
@@ -498,14 +496,14 @@ mod tests {
     }
 
     struct WakeTwiceAndFinish {
-        polls: Arc<AtomicUsize>,
+        polls: Arc<Atomic<usize>>,
     }
 
     impl Future for WakeTwiceAndFinish {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-            self.polls.fetch_add(1, Ordering::SeqCst);
+            self.polls.seq_cst().fetch_add(1_usize);
             cx.waker().wake_by_ref();
             cx.waker().wake_by_ref();
             Poll::Ready(())
@@ -520,13 +518,13 @@ mod tests {
             polls_per_turn: 8,
         })
         .unwrap();
-        let polls = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(WakeTwiceAndFinish {
             polls: Arc::clone(&polls),
         });
 
         assert!(executor.poll_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 1);
         let state = lock(&executor.inner.state);
         assert_eq!(state.tasks, 0);
         assert!(state.active.is_empty());
@@ -560,18 +558,18 @@ mod tests {
     struct CompetingPolls {
         gate: Arc<Gate>,
         saved: Arc<SavedWaker>,
-        polls: Arc<AtomicUsize>,
-        concurrent: Arc<AtomicUsize>,
-        max_concurrent: Arc<AtomicUsize>,
+        polls: Arc<Atomic<usize>>,
+        concurrent: Arc<Atomic<usize>>,
+        max_concurrent: Arc<Atomic<usize>>,
     }
 
     impl Future for CompetingPolls {
         type Output = ();
 
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-            let concurrent = self.concurrent.fetch_add(1, Ordering::SeqCst) + 1;
-            self.max_concurrent.fetch_max(concurrent, Ordering::SeqCst);
-            let poll = self.polls.fetch_add(1, Ordering::SeqCst);
+            let concurrent = self.concurrent.seq_cst().fetch_add(1_usize) + 1;
+            self.max_concurrent.seq_cst().fetch_max(concurrent);
+            let poll = self.polls.seq_cst().fetch_add(1_usize);
             let result = if poll == 0 {
                 *self.saved.0.lock().unwrap() = Some(cx.waker().clone());
                 self.gate.enter_and_wait();
@@ -579,7 +577,7 @@ mod tests {
             } else {
                 Poll::Ready(())
             };
-            self.concurrent.fetch_sub(1, Ordering::SeqCst);
+            self.concurrent.seq_cst().fetch_sub(1);
             result
         }
     }
@@ -594,9 +592,9 @@ mod tests {
         .unwrap();
         let gate = Arc::new(Gate::new());
         let saved = Arc::new(SavedWaker::default());
-        let polls = Arc::new(AtomicUsize::new(0));
-        let concurrent = Arc::new(AtomicUsize::new(0));
-        let max_concurrent = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
+        let concurrent = Arc::new(Atomic::<usize>::new(0));
+        let max_concurrent = Arc::new(Atomic::<usize>::new(0));
         executor.reserve().unwrap().spawn(CompetingPolls {
             gate: Arc::clone(&gate),
             saved: Arc::clone(&saved),
@@ -624,8 +622,8 @@ mod tests {
 
         assert!(first.join().unwrap());
         assert!(second.join().unwrap());
-        assert_eq!(polls.load(Ordering::SeqCst), 2);
-        assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 2);
+        assert_eq!(max_concurrent.load_seq_cst(), 1);
         let state = lock(&executor.inner.state);
         assert_eq!(state.tasks, 0);
         assert!(state.active.is_empty());
@@ -640,22 +638,22 @@ mod tests {
         pool.try_submit(move || worker_gate.enter_and_wait()).unwrap();
         gate.wait_started();
 
-        let queued = Arc::new(AtomicBool::new(false));
+        let queued = Arc::new(Atomic::new(false));
         let queued_job = Arc::clone(&queued);
-        pool.try_submit(move || queued_job.store(true, Ordering::SeqCst))
+        pool.try_submit(move || queued_job.store_seq_cst(true))
             .unwrap();
-        let rejected = Arc::new(AtomicBool::new(false));
+        let rejected = Arc::new(Atomic::new(false));
         let rejected_job = Arc::clone(&rejected);
         let failure = pool
-            .try_submit(move || rejected_job.store(true, Ordering::SeqCst))
+            .try_submit(move || rejected_job.store_seq_cst(true))
             .expect_err("worker plus bounded queue must reject excess work");
         assert_eq!(failure.error(), ExecutorError::Full);
         (failure.into_job())();
-        assert!(rejected.load(Ordering::SeqCst));
+        assert!(rejected.load_seq_cst());
 
         gate.release();
         pool.shutdown().wait().unwrap();
-        assert!(queued.load(Ordering::SeqCst));
+        assert!(queued.load_seq_cst());
     }
 
     #[test]
@@ -685,17 +683,17 @@ mod tests {
         gate.wait_started();
         let shutdown = pool.shutdown();
         let waiter = shutdown.clone();
-        let finished = Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(Atomic::new(false));
         let waiter_finished = Arc::clone(&finished);
         let join = std::thread::spawn(move || {
             waiter.wait().unwrap();
-            waiter_finished.store(true, Ordering::SeqCst);
+            waiter_finished.store_seq_cst(true);
         });
         std::thread::sleep(Duration::from_millis(20));
-        assert!(!finished.load(Ordering::SeqCst));
+        assert!(!finished.load_seq_cst());
         gate.release();
         join.join().unwrap();
-        assert!(finished.load(Ordering::SeqCst));
+        assert!(finished.load_seq_cst());
     }
 
     #[test]
@@ -721,7 +719,7 @@ mod tests {
             polls_per_turn: 1,
         })
         .unwrap();
-        let exited = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let exited = Arc::new(Atomic::<usize>::new(0));
         let observed = Arc::clone(&exited);
         let result = executor.start_workers_with(2, move |index, executor| {
             if index == 1 {
@@ -730,16 +728,16 @@ mod tests {
             let exited = Arc::clone(&observed);
             Ok(thread::spawn(move || {
                 executor.worker_loop();
-                exited.fetch_add(1, Ordering::SeqCst);
+                exited.seq_cst().fetch_add(1_usize);
             }))
         });
         assert_eq!(result.unwrap_err(), ExecutorCreateError::ThreadSpawn);
-        assert_eq!(exited.load(Ordering::SeqCst), 1);
+        assert_eq!(exited.load_seq_cst(), 1);
     }
 
     #[test]
     fn test_thread_pool_worker_spawn_failure_joins_started_workers() {
-        let exited = Arc::new(AtomicUsize::new(0));
+        let exited = Arc::new(Atomic::<usize>::new(0));
         let observed = Arc::clone(&exited);
         let result = ThreadPoolExecutor::new_with_spawn(options(2, 1), move |_, index, inner| {
             if index == 1 {
@@ -748,11 +746,11 @@ mod tests {
             let exited = Arc::clone(&observed);
             Ok(thread::spawn(move || {
                 pool_worker(inner);
-                exited.fetch_add(1, Ordering::SeqCst);
+                exited.seq_cst().fetch_add(1_usize);
             }))
         });
         assert!(matches!(result, Err(ExecutorCreateError::ThreadSpawn)));
-        assert_eq!(exited.load(Ordering::SeqCst), 1);
+        assert_eq!(exited.load_seq_cst(), 1);
     }
 
     #[test]
@@ -795,17 +793,17 @@ mod tests {
         )
         .unwrap();
         let saved = Arc::new(SavedWaker::default());
-        let polls = Arc::new(AtomicUsize::new(0));
+        let polls = Arc::new(Atomic::<usize>::new(0));
         executor.reserve_async().unwrap().spawn(PendingUntilWoken {
             saved: Arc::clone(&saved),
             polls: Arc::clone(&polls),
         });
         assert_eq!(executor.poll_async_turn(), 1);
-        assert_eq!(polls.load(Ordering::SeqCst), 1);
+        assert_eq!(polls.load_seq_cst(), 1);
         assert!(!executor.poll_async_once());
         saved.0.lock().unwrap().take().unwrap().wake();
         assert!(executor.poll_async_once());
-        assert_eq!(polls.load(Ordering::SeqCst), 2);
+        assert_eq!(polls.load_seq_cst(), 2);
         executor.shutdown().wait().unwrap();
     }
 }

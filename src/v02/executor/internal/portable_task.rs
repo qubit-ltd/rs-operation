@@ -8,13 +8,13 @@
 
 //! Waker-backed state and scheduling for one portable executor future.
 
+
+use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Wake;
 
 use super::PortableInner;
@@ -27,9 +27,9 @@ pub(in crate::v02::executor) struct PortableTask {
     /// Future retained until it resolves or the task is otherwise completed.
     pub(in crate::v02::executor) future: Mutex<Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>>>,
     /// Whether a wake has already queued this task for polling.
-    pub(in crate::v02::executor) queued: AtomicBool,
+    pub(in crate::v02::executor) queued: Atomic<bool>,
     /// Whether polling has completed and the task must no longer be scheduled.
-    pub(in crate::v02::executor) completed: AtomicBool,
+    pub(in crate::v02::executor) completed: Atomic<bool>,
 }
 
 impl Wake for PortableTask {
@@ -47,16 +47,16 @@ impl Wake for PortableTask {
 impl PortableTask {
     /// Coalesces wakeups and queues this task if its executor is still alive.
     fn schedule(self: &Arc<Self>) {
-        if self.completed.load(Ordering::Acquire) || self.queued.swap(true, Ordering::AcqRel) {
+        if self.completed.load() || self.queued.swap(true) {
             return;
         }
         let Some(inner) = self.executor.upgrade() else {
-            self.queued.store(false, Ordering::Release);
+            self.queued.store(false);
             return;
         };
         let mut state = lock(&inner.state);
-        if self.completed.load(Ordering::Acquire) {
-            self.queued.store(false, Ordering::Release);
+        if self.completed.load() {
+            self.queued.store(false);
         } else {
             state.ready.push_back(Arc::clone(self));
             drop(state);

@@ -89,6 +89,7 @@ pub(in crate::v02::resource::recovery) async fn wait_attempt_async(
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::task::Context;
     use std::task::Poll;
@@ -103,7 +104,7 @@ mod tests {
     use crate::v02::report::RecoverySnapshot;
     use crate::v02::report::ResourceId;
 
-    struct CountWake(Arc<std::sync::atomic::AtomicUsize>);
+    struct CountWake(Arc<Atomic<usize>>);
 
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
@@ -111,7 +112,7 @@ mod tests {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -142,8 +143,8 @@ mod tests {
     #[test]
     fn test_all_observers_wake_and_receive_the_first_published_report() {
         let observation = AttemptObservation::default();
-        let first_wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let second_wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first_wakes = Arc::new(Atomic::<usize>::new(0));
+        let second_wakes = Arc::new(Atomic::<usize>::new(0));
         let first_waker = Waker::from(Arc::new(CountWake(Arc::clone(&first_wakes))));
         let second_waker = Waker::from(Arc::new(CountWake(Arc::clone(&second_wakes))));
         let mut first = Box::pin(wait_attempt_async(&observation));
@@ -159,8 +160,8 @@ mod tests {
 
         publish_attempt(&observation, snapshot(RecoveryPhase::Resolved, 1));
 
-        assert_eq!(first_wakes.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(second_wakes.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(first_wakes.load_seq_cst(), 1);
+        assert_eq!(second_wakes.load_seq_cst(), 1);
         let first_report = match first.as_mut().poll(&mut Context::from_waker(&first_waker)) {
             Poll::Ready(report) => report,
             Poll::Pending => panic!("first observer was not ready after notification"),
@@ -188,8 +189,8 @@ mod tests {
     #[test]
     fn test_cancelled_waiter_unregisters_and_repoll_replaces_its_waker() {
         let observation = AttemptObservation::default();
-        let old_wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let new_wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let old_wakes = Arc::new(Atomic::<usize>::new(0));
+        let new_wakes = Arc::new(Atomic::<usize>::new(0));
         let old_waker = Waker::from(Arc::new(CountWake(Arc::clone(&old_wakes))));
         let new_waker = Waker::from(Arc::new(CountWake(Arc::clone(&new_wakes))));
         let mut waiter = Box::pin(wait_attempt_async(&observation));
@@ -214,8 +215,8 @@ mod tests {
             Poll::Pending
         ));
         publish_attempt(&observation, snapshot(RecoveryPhase::Resolved, 1));
-        assert_eq!(old_wakes.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(new_wakes.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(old_wakes.load_seq_cst(), 0);
+        assert_eq!(new_wakes.load_seq_cst(), 1);
     }
 
     #[test]

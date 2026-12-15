@@ -6,11 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use crate::v02::context::CleanupContext;
 use crate::v02::executor::CleanupExecutor;
@@ -137,22 +135,22 @@ fn executor() -> Arc<CleanupExecutor> {
 
 #[test]
 fn test_resource_drop_waits_for_manual_cleanup_dispatch() {
-    struct DropCount(Arc<AtomicUsize>);
+    struct DropCount(Arc<Atomic<usize>>);
     impl Drop for DropCount {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
     let (scope, cleanup) = scope();
     let executor = executor();
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let resource = scope.manage(DropCount(Arc::clone(&drops))).unwrap();
     drop(resource);
     scope.end();
-    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load_seq_cst(), 0);
     cleanup.run_all(&executor);
     executor.shutdown().wait().unwrap();
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 }
 
 #[test]
@@ -203,11 +201,11 @@ fn test_ended_reservation_commit_returns_resource_and_bound_reservation() {
 
 #[test]
 fn test_retained_cleanup_uses_reservation_after_scope_end() {
-    struct CleanupMarker(Arc<AtomicBool>);
+    struct CleanupMarker(Arc<Atomic<bool>>);
     impl AsyncCleanup<String> for CleanupMarker {
         fn cleanup(self: Arc<Self>, resource: String, _context: CleanupContext) -> CleanupFuture<String> {
             Box::pin(async move {
-                self.0.store(true, Ordering::SeqCst);
+                self.0.store_seq_cst(true);
                 drop(resource);
                 crate::v02::resource::CleanupOutcome::Released
             })
@@ -228,7 +226,7 @@ fn test_retained_cleanup_uses_reservation_after_scope_end() {
     }));
     let reservation = scope.reserve().unwrap();
     scope.end();
-    let ran_cleanup = Arc::new(AtomicBool::new(false));
+    let ran_cleanup = Arc::new(Atomic::new(false));
     let policy = CleanupMarker(Arc::clone(&ran_cleanup));
     let error = match reservation.commit_with(String::from("partial session"), policy) {
         Ok(_) => panic!("closed resource scope must reject commit"),
@@ -249,13 +247,13 @@ fn test_retained_cleanup_uses_reservation_after_scope_end() {
     );
 
     assert_eq!(resource_id.manager(), manager_id);
-    assert!(!ran_cleanup.load(Ordering::SeqCst));
+    assert!(!ran_cleanup.load_seq_cst());
     assert!(reports.lock().unwrap().is_empty());
     cleanup.run_all(&executor);
     while executor.poll_async_turn() > 0 {}
     executor.shutdown().wait().unwrap();
 
-    assert!(ran_cleanup.load(Ordering::SeqCst));
+    assert!(ran_cleanup.load_seq_cst());
     let reports = reports.lock().unwrap();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].resources.len(), 1);
@@ -264,16 +262,16 @@ fn test_retained_cleanup_uses_reservation_after_scope_end() {
 
 #[test]
 fn test_settlement_callback_waits_for_real_cleanup_completion() {
-    struct Probe(Arc<AtomicUsize>);
+    struct Probe(Arc<Atomic<usize>>);
     impl Drop for Probe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     let (scope, cleanup) = scope();
     let executor = executor();
-    let resource_drops = Arc::new(AtomicUsize::new(0));
+    let resource_drops = Arc::new(Atomic::<usize>::new(0));
     let reports = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&reports);
     scope.set_settlement_callback(Box::new(move |report| {
@@ -284,22 +282,22 @@ fn test_settlement_callback_waits_for_real_cleanup_completion() {
     assert!(reports.lock().unwrap().is_empty());
 
     drop(resource);
-    assert_eq!(resource_drops.load(Ordering::SeqCst), 0);
+    assert_eq!(resource_drops.load_seq_cst(), 0);
     assert!(reports.lock().unwrap().is_empty());
     cleanup.run_all(&executor);
     executor.shutdown().wait().unwrap();
 
-    assert_eq!(resource_drops.load(Ordering::SeqCst), 1);
+    assert_eq!(resource_drops.load_seq_cst(), 1);
     let reports = reports.lock().unwrap();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].resources.len(), 1);
     assert_eq!(reports[0].failures.len(), 0);
 }
 
-struct AcceptedOwner(Arc<AtomicUsize>);
+struct AcceptedOwner(Arc<Atomic<usize>>);
 impl Drop for AcceptedOwner {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 impl CleanupJob for AcceptedOwner {
@@ -343,7 +341,7 @@ fn test_accepted_cleanup_transfer_receipt_reaches_resource_scope_report() {
         },
     )
     .unwrap();
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let resource_id = ResourceId::new(manager_id, 12, 1);
     let receipt = match receiver.accept(resource_id, source_id, Box::new(AcceptedOwner(Arc::clone(&drops)))) {
         Ok(receipt) => receipt,
@@ -352,7 +350,7 @@ fn test_accepted_cleanup_transfer_receipt_reaches_resource_scope_report() {
     assert_eq!(receipt.resource(), resource_id);
     assert_eq!(receiver.drive(1), 1);
     executor.shutdown().wait().unwrap();
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     source.end();
     let report = report.lock().unwrap().take().unwrap();
     assert_eq!(report.transfers_total, 1);

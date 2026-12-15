@@ -6,14 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::panic;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
 
 use super::cleanup_dispatcher_error::CleanupDispatcherError;
 use super::cleanup_transfer_error::CleanupTransferError;
@@ -26,7 +25,7 @@ use crate::v02::report::ResourceScopeId;
 use crate::v02::report::TransferReceipt;
 use crate::v02::resource::cleanup_port::CleanupJob;
 
-static NEXT_CLEANUP_TRANSFER_NONCE: AtomicU64 = AtomicU64::new(1);
+static NEXT_CLEANUP_TRANSFER_NONCE: Atomic<u64> = Atomic::<u64>::const_new(1);
 
 /// Receives cleanup ownership transfers for one resource scope.
 ///
@@ -217,7 +216,7 @@ impl CleanupTransferReceiver {
         state.ids.insert(resource);
         state.pending.push_back((resource, job));
         state.reserved += 1;
-        let nonce = NEXT_CLEANUP_TRANSFER_NONCE.fetch_add(1, Ordering::Relaxed);
+        let nonce = NEXT_CLEANUP_TRANSFER_NONCE.relaxed().fetch_add(1);
         let receipt = TransferReceipt::new(resource, source_scope, self.scope, nonce);
         drop(state);
         if let Some(callback) = &self.receipt_callback {

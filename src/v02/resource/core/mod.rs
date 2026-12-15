@@ -21,10 +21,9 @@ pub(super) use scope_state::ScopeState;
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use super::Owner;
     use super::ScopeCompletion;
@@ -120,10 +119,10 @@ mod tests {
         }
     }
 
-    struct DropMark(Arc<AtomicUsize>);
+    struct DropMark(Arc<Atomic<usize>>);
     impl Drop for DropMark {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
     fn registration() -> ResourceRegistration {
@@ -181,37 +180,37 @@ mod tests {
     fn test_open_with_zero_users_keeps_value() {
         let dispatch = ManualDispatch::new();
         let executor = executor();
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let owner = owner(DropMark(Arc::clone(&drops)), 1, &dispatch);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         assert_eq!(dispatch.queued(), 0);
         owner.end();
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         finish(&dispatch, &executor);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
     fn test_ended_scope_with_live_user_keeps_value() {
         let dispatch = ManualDispatch::new();
         let executor = executor();
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let owner = owner(DropMark(Arc::clone(&drops)), 1, &dispatch);
         let user = owner.acquire(1).unwrap();
         owner.end();
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         assert_eq!(dispatch.queued(), 0);
         user.release();
         assert_eq!(dispatch.queued(), 1);
         finish(&dispatch, &executor);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
     fn test_end_races_last_ref_cleans_once() {
         let dispatch = ManualDispatch::new();
         let executor = executor();
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let owner = owner(DropMark(Arc::clone(&drops)), 1, &dispatch);
         let user = owner.acquire(1).unwrap();
         let other = Arc::clone(&owner);
@@ -219,30 +218,30 @@ mod tests {
             scope.spawn(move || other.end());
             scope.spawn(move || user.release());
         });
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         assert_eq!(dispatch.queued(), 1);
         finish(&dispatch, &executor);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
     fn test_get_races_end_never_returns_dead_value() {
         let dispatch = ManualDispatch::new();
         let executor = executor();
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let owner = owner(DropMark(Arc::clone(&drops)), 7, &dispatch);
         let ender = Arc::clone(&owner);
         std::thread::scope(|scope| {
             scope.spawn(move || ender.end());
             if let Ok(user) = owner.acquire(7) {
-                assert_eq!(drops.load(Ordering::SeqCst), 0);
+                assert_eq!(drops.load_seq_cst(), 0);
                 user.release();
             }
         });
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         assert_eq!(dispatch.queued(), 1);
         finish(&dispatch, &executor);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
