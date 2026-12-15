@@ -9,13 +9,11 @@
 //! Cross-protocol lifecycle tests, including the guide's compiled example.
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_operation::AdmissionError;
 use qubit_operation::AsyncCleanup;
 use qubit_operation::ChildOutcomeKind;
@@ -54,50 +52,50 @@ use qubit_operation::ThreadPoolExecutorOptions;
 
 struct External {
     id: Mutex<Option<OperationId>>,
-    phase: AtomicUsize,
+    phase: Atomic<usize>,
     stop: Mutex<Option<StopReport>>,
-    outcome_published: AtomicBool,
-    release: AtomicBool,
-    settlement: AtomicBool,
+    outcome_published: Atomic<bool>,
+    release: Atomic<bool>,
+    settlement: Atomic<bool>,
     release_waker: Mutex<Option<Waker>>,
     settlement_waker: Mutex<Option<Waker>>,
     settlement_polled: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     stop_forwarded: Mutex<Option<std::sync::mpsc::Sender<StopReason>>>,
     activated: Mutex<Option<std::sync::mpsc::Sender<()>>>,
-    typed_outcome_ready: AtomicBool,
+    typed_outcome_ready: Atomic<bool>,
     typed_outcome_waker: Mutex<Option<Waker>>,
     typed_poll_pending: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     typed_poll_ready: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     worker_owner: Mutex<Option<Arc<DropProbe>>>,
-    stops: AtomicUsize,
-    polls: AtomicUsize,
+    stops: Atomic<usize>,
+    polls: Atomic<usize>,
 }
 
 impl External {
     fn held() -> Arc<Self> {
         Arc::new(Self {
             id: Mutex::new(None),
-            phase: AtomicUsize::new(0),
+            phase: Atomic::<usize>::new(0),
             stop: Mutex::new(None),
-            outcome_published: AtomicBool::new(false),
-            release: AtomicBool::new(false),
-            settlement: AtomicBool::new(false),
+            outcome_published: Atomic::<bool>::new(false),
+            release: Atomic::<bool>::new(false),
+            settlement: Atomic::<bool>::new(false),
             release_waker: Mutex::new(None),
             settlement_waker: Mutex::new(None),
             settlement_polled: Mutex::new(None),
             stop_forwarded: Mutex::new(None),
             activated: Mutex::new(None),
-            typed_outcome_ready: AtomicBool::new(true),
+            typed_outcome_ready: Atomic::<bool>::new(true),
             typed_outcome_waker: Mutex::new(None),
             typed_poll_pending: Mutex::new(None),
             typed_poll_ready: Mutex::new(None),
             worker_owner: Mutex::new(None),
-            stops: AtomicUsize::new(0),
-            polls: AtomicUsize::new(0),
+            stops: Atomic::<usize>::new(0),
+            polls: Atomic::<usize>::new(0),
         })
     }
-    fn open(flag: &AtomicBool, waker: &Mutex<Option<Waker>>) {
-        flag.store(true, Ordering::SeqCst);
+    fn open(flag: &Atomic<bool>, waker: &Mutex<Option<Waker>>) {
+        flag.store_seq_cst(true);
         if let Some(waker) = waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -105,13 +103,13 @@ impl External {
     fn release_input(&self) {
         self.worker_owner.lock().unwrap().take();
         Self::open(&self.release, &self.release_waker);
-        self.phase.store(2, Ordering::SeqCst);
+        self.phase.store_seq_cst(2);
     }
     fn release_settlement(&self) {
         Self::open(&self.settlement, &self.settlement_waker);
     }
     fn release_typed_outcome(&self) {
-        self.typed_outcome_ready.store(true, Ordering::SeqCst);
+        self.typed_outcome_ready.store_seq_cst(true);
         if let Some(waker) = self.typed_outcome_waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -120,7 +118,7 @@ impl External {
 
 impl OperationControl for External {
     fn request_stop(&self, reason: StopReason) {
-        self.stops.fetch_add(1, Ordering::SeqCst);
+        self.stops.seq_cst().fetch_add(1);
         let mut stop = self.stop.lock().unwrap();
         if stop.is_none() {
             *stop = Some(StopReport {
@@ -136,7 +134,7 @@ impl OperationControl for External {
         let operation_id = self.id.lock().unwrap().expect("bound");
         let outcome = self
             .outcome_published
-            .load(Ordering::SeqCst)
+            .load_seq_cst()
             .then(|| ChildOutcomeSummary {
                 operation_id,
                 kind: ChildOutcomeKind::Succeeded,
@@ -144,14 +142,14 @@ impl OperationControl for External {
             });
         ChildSnapshot {
             operation_id,
-            execution: match self.phase.load(Ordering::SeqCst) {
+            execution: match self.phase.load_seq_cst() {
                 0 => ExecutionPhase::Queued,
                 1 => ExecutionPhase::Running,
                 _ => ExecutionPhase::Finished,
             },
             stop: self.stop.lock().unwrap().clone(),
             outcome,
-            input_released: self.release.load(Ordering::SeqCst),
+            input_released: self.release.load_seq_cst(),
             settlement: None,
         }
     }
@@ -163,7 +161,7 @@ impl OperationControl for External {
         })
     }
     fn poll_release(&self, cx: &mut Context<'_>) -> Poll<ChildRelease> {
-        if self.release.load(Ordering::SeqCst) {
+        if self.release.load_seq_cst() {
             Poll::Ready(ChildRelease {
                 operation_id: self.id.lock().unwrap().expect("bound"),
                 confirmed_at: None,
@@ -174,11 +172,11 @@ impl OperationControl for External {
         }
     }
     fn poll_settlement(&self, cx: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
-        self.polls.fetch_add(1, Ordering::SeqCst);
+        self.polls.seq_cst().fetch_add(1);
         if let Some(signal) = self.settlement_polled.lock().unwrap().take() {
             let _ = signal.send(());
         }
-        if !self.settlement.load(Ordering::SeqCst) {
+        if !self.settlement.load_seq_cst() {
             *self.settlement_waker.lock().unwrap() = Some(cx.waker().clone());
             return Poll::Pending;
         }
@@ -220,7 +218,7 @@ impl PreparedExternalOperation<usize, ()> for External {
         Ok(())
     }
     fn activate(self: Arc<Self>, _: OperationScope) -> Result<(), ExecutionFailure> {
-        self.phase.store(1, Ordering::SeqCst);
+        self.phase.store_seq_cst(1);
         if let Some(signal) = self.activated.lock().unwrap().take() {
             let _ = signal.send(());
         }
@@ -229,7 +227,7 @@ impl PreparedExternalOperation<usize, ()> for External {
     fn abandon(self: Arc<Self>) {}
     fn poll_take_outcome(&self, cx: &mut Context<'_>) -> Poll<OperationOutcome<usize, ()>> {
         let mut waker = self.typed_outcome_waker.lock().unwrap();
-        if !self.typed_outcome_ready.load(Ordering::SeqCst) {
+        if !self.typed_outcome_ready.load_seq_cst() {
             *waker = Some(cx.waker().clone());
             if let Some(signal) = self.typed_poll_pending.lock().unwrap().take() {
                 let _ = signal.send(());
@@ -237,8 +235,8 @@ impl PreparedExternalOperation<usize, ()> for External {
             return Poll::Pending;
         }
         drop(waker);
-        self.outcome_published.store(true, Ordering::SeqCst);
-        self.phase.store(2, Ordering::SeqCst);
+        self.outcome_published.store_seq_cst(true);
+        self.phase.store_seq_cst(2);
         if let Some(signal) = self.typed_poll_ready.lock().unwrap().take() {
             let _ = signal.send(());
         }
@@ -250,9 +248,9 @@ impl PreparedExternalOperation<usize, ()> for External {
 fn test_stopped_early_outcome_waits_for_input_release_and_domain_settlement() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let external = External::held();
-    let owner_drops = Arc::new(AtomicUsize::new(0));
+    let owner_drops = Arc::new(Atomic::<usize>::new(0));
     *external.worker_owner.lock().unwrap() = Some(Arc::new(DropProbe(Arc::clone(&owner_drops))));
-    external.typed_outcome_ready.store(false, Ordering::SeqCst);
+    external.typed_outcome_ready.store_seq_cst(false);
     let (typed_pending_tx, typed_pending_rx) = std::sync::mpsc::channel();
     *external.typed_poll_pending.lock().unwrap() = Some(typed_pending_tx);
     let (typed_ready_tx, typed_ready_rx) = std::sync::mpsc::channel();
@@ -303,16 +301,16 @@ fn test_stopped_early_outcome_waits_for_input_release_and_domain_settlement() {
         handle.wait_settlement_for(std::time::Duration::ZERO).unwrap(),
         SettlementWait::Pending(_)
     ));
-    assert_eq!(external.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(external.stops.load_seq_cst(), 1);
     assert_eq!(
-        owner_drops.load(Ordering::SeqCst),
+        owner_drops.load_seq_cst(),
         0,
         "temp owner remains with the running worker after early Stopped"
     );
-    assert!(external.polls.load(Ordering::SeqCst) > 0);
+    assert!(external.polls.load_seq_cst() > 0);
     external.release_input();
     assert_eq!(
-        owner_drops.load(Ordering::SeqCst),
+        owner_drops.load_seq_cst(),
         1,
         "worker relinquishes the temp only at release"
     );
@@ -345,7 +343,7 @@ fn test_queue_capacity_does_not_block_stop_for_an_accepted_external_operation() 
         .try_submit(OperationOptions::default(), |_| Ok::<_, ()>(()))
         .unwrap();
     let external = External::held();
-    external.typed_outcome_ready.store(false, Ordering::SeqCst);
+    external.typed_outcome_ready.store_seq_cst(false);
     let (stopped_tx, stopped_rx) = mpsc::channel();
     *external.stop_forwarded.lock().unwrap() = Some(stopped_tx);
     let (activated_tx, activated_rx) = mpsc::channel();
@@ -401,10 +399,10 @@ fn test_queue_capacity_does_not_block_stop_for_an_accepted_external_operation() 
     running.wait_settlement().unwrap();
 }
 
-struct DropProbe(Arc<AtomicUsize>);
+struct DropProbe(Arc<Atomic<usize>>);
 impl Drop for DropProbe {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 struct ResourceExternal {
@@ -435,7 +433,7 @@ impl PreparedExternalOperation<ResourceRef<DropProbe>, ()> for ResourceExternal 
     fn activate(self: Arc<Self>, scope: OperationScope) -> Result<(), ExecutionFailure> {
         *self.result.lock().unwrap() = Some(
             scope
-                .manage(DropProbe(Arc::new(AtomicUsize::new(0))))
+                .manage(DropProbe(Arc::new(Atomic::<usize>::new(0))))
                 .expect("resource reservation"),
         );
         Ok(())
@@ -502,7 +500,7 @@ fn test_failed_temp_cleanup_leaves_an_owner_in_the_recovery_store() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let id_slot = Arc::new(Mutex::new(None));
     let id_for_body = Arc::clone(&id_slot);
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let drops_for_body = Arc::clone(&drops);
     let completion = manager
         .run_and_settle(OperationOptions::default(), move |scope| {
@@ -523,7 +521,7 @@ fn test_failed_temp_cleanup_leaves_an_owner_in_the_recovery_store() {
     let id = id_slot.lock().unwrap().expect("cleanup records id");
     assert_eq!(recovery.snapshot().resources.as_ref(), [id]);
     assert_eq!(
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         0,
         "failed cleanup returns the live owner to recovery"
     );

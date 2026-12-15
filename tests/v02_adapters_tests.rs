@@ -6,11 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOptions;
@@ -20,16 +19,16 @@ use qubit_operation::StopReason;
 use qubit_operation::StopRequestStatus;
 
 /// Increments the shared drop counter when managed test input is released.
-struct Input(Arc<AtomicUsize>);
+struct Input(Arc<Atomic<usize>>);
 impl Drop for Input {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
 #[test]
 fn test_stopping_sync_work_keeps_input_until_the_body_really_returns() {
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let body_drops = Arc::clone(&drops);
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let (entered_tx, entered_rx) = mpsc::channel();
@@ -50,7 +49,7 @@ fn test_stopping_sync_work_keeps_input_until_the_body_really_returns() {
         StopRequestStatus::Accepted
     );
     assert_eq!(
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         0,
         "stop is a request and cannot reclaim active input"
     );
@@ -60,7 +59,7 @@ fn test_stopping_sync_work_keeps_input_until_the_body_really_returns() {
         OperationOutcome::Stopped(_)
     ));
     assert!(operation.wait_settlement().unwrap().all_released());
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let shutdown_report = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
     assert_eq!(shutdown_report.snapshot.active_operations, 0);
 }

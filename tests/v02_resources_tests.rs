@@ -8,14 +8,13 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_operation::AsyncCleanup;
 use qubit_operation::CleanupContext;
 use qubit_operation::CleanupFuture;
@@ -32,10 +31,10 @@ use qubit_operation::ScopeLimits;
 use qubit_operation::SettlementWait;
 use qubit_operation::ShutdownMode;
 
-struct Probe(Arc<AtomicUsize>);
+struct Probe(Arc<Atomic<usize>>);
 impl Drop for Probe {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -65,22 +64,22 @@ impl AsyncCleanup<usize> for GatedFailCleanup {
 
 struct PanicAfterLedgerWake {
     group: OperationGroup,
-    ledger_seen: Arc<std::sync::atomic::AtomicBool>,
+    ledger_seen: Arc<Atomic<bool>>,
 }
 
 impl Wake for PanicAfterLedgerWake {
     fn wake(self: Arc<Self>) {
         self.ledger_seen
-            .store(!self.group.recovery_handles_snapshot().is_empty(), Ordering::SeqCst);
+            .store_seq_cst(!self.group.recovery_handles_snapshot().is_empty());
         panic!("public observer waker failed");
     }
 }
 
-struct CountWake(Arc<AtomicUsize>);
+struct CountWake(Arc<Atomic<usize>>);
 
 impl Wake for CountWake {
     fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -131,12 +130,12 @@ fn test_public_settlement_observers_survive_unconfirmed_progress_waker_panic() {
     ));
     gate.wait_started();
 
-    let ledger_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ledger_seen = Arc::new(Atomic::<bool>::new(false));
     let panic_waker = Waker::from(Arc::new(PanicAfterLedgerWake {
         group: group.clone(),
         ledger_seen: Arc::clone(&ledger_seen),
     }));
-    let regular_wakes = Arc::new(AtomicUsize::new(0));
+    let regular_wakes = Arc::new(Atomic::<usize>::new(0));
     let regular_waker = Waker::from(Arc::new(CountWake(Arc::clone(&regular_wakes))));
     let mut panicking_wait = Box::pin(observer.wait_settlement());
     let mut regular_wait = Box::pin(observer.wait_settlement());
@@ -153,11 +152,11 @@ fn test_public_settlement_observers_survive_unconfirmed_progress_waker_panic() {
     let settlement = observer.as_sync().wait_settlement_for(Duration::from_secs(5)).unwrap();
     assert!(matches!(settlement, SettlementWait::Ready(_)));
     assert!(
-        ledger_seen.load(Ordering::SeqCst),
+        ledger_seen.load_seq_cst(),
         "recovery was not in the group ledger before observer notification"
     );
     assert!(
-        regular_wakes.load(Ordering::SeqCst) > 0,
+        regular_wakes.load_seq_cst() > 0,
         "the non-panicking observer was not woken"
     );
     assert_eq!(group.recovery_handles_snapshot().len(), 1);
@@ -165,7 +164,7 @@ fn test_public_settlement_observers_survive_unconfirmed_progress_waker_panic() {
 
 #[test]
 fn test_open_zero_can_get_again_then_settle_releases_once() {
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let body_drops = Arc::clone(&drops);
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let mut operation = manager
@@ -174,12 +173,12 @@ fn test_open_zero_can_get_again_then_settle_releases_once() {
                 let input = scope.manage(Probe(Arc::clone(&body_drops))).map_err(|_| "manage")?;
                 (input.key(), input.id())
             };
-            assert_eq!(body_drops.load(Ordering::SeqCst), 0);
+            assert_eq!(body_drops.load_seq_cst(), 0);
             let again = scope.get_resource(key).map_err(|_| "lookup")?;
             let copied_key_lookup = scope.get_resource(key).map_err(|_| "copied key lookup")?;
             assert_eq!(again.id(), resource_id);
             assert_eq!(copied_key_lookup.id(), resource_id);
-            assert_eq!(body_drops.load(Ordering::SeqCst), 0);
+            assert_eq!(body_drops.load_seq_cst(), 0);
             drop(again);
             drop(copied_key_lookup);
             Ok::<_, &'static str>(())
@@ -190,7 +189,7 @@ fn test_open_zero_can_get_again_then_settle_releases_once() {
         OperationOutcome::Succeeded(())
     ));
     assert!(operation.wait_settlement().unwrap().all_released());
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let shutdown_report = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
     assert_eq!(shutdown_report.snapshot.cleaning_resources, 0);
 }
@@ -279,7 +278,7 @@ fn test_moving_scope_out_of_body_does_not_extend_its_authority() {
 
 #[test]
 fn test_child_cleanup_keeps_parent_resource_until_its_last_parent_ref_is_released() {
-    let drop_count = Arc::new(AtomicUsize::new(0));
+    let drop_count = Arc::new(Atomic::<usize>::new(0));
     let drops = Arc::clone(&drop_count);
     let probe = Probe(Arc::clone(&drop_count));
     let gate = support::Gate::new();
@@ -315,7 +314,7 @@ fn test_child_cleanup_keeps_parent_resource_until_its_last_parent_ref_is_release
         OperationOutcome::Succeeded(())
     ));
     assert_eq!(
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         0,
         "child cleanup still owns the parent reference"
     );
@@ -325,7 +324,7 @@ fn test_child_cleanup_keeps_parent_resource_until_its_last_parent_ref_is_release
     ));
     gate.release();
     assert!(parent.wait_settlement().unwrap().all_released());
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let shutdown_report = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
     assert_eq!(shutdown_report.snapshot.cleaning_resources, 0);
 }
