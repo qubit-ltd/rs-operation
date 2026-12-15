@@ -279,6 +279,38 @@ impl OperationCore {
         self.record_stop(StopReport { reason, accepted_at });
     }
 
+    /// Atomically records a stop request for lightweight operation test ports.
+    ///
+    /// # Parameters
+    ///
+    /// - `reason`: The requested reason to record when no prior stop won.
+    ///
+    /// # Returns
+    ///
+    /// Whether this request won, was already requested, or arrived after
+    /// finish.
+    #[cfg(test)]
+    pub(crate) fn request_stop_status_for_test(
+        &self,
+        reason: crate::v02::report::StopReason,
+    ) -> crate::v02::report::StopRequestStatus {
+        use crate::v02::report::ExecutionPhase;
+        use crate::v02::report::StopRequestStatus;
+
+        let accepted_at = self.clock.as_ref().map(|clock| clock.now());
+        let mut facts = lock(&self.facts);
+        if facts.execution == ExecutionPhase::Finished {
+            return StopRequestStatus::AlreadyFinished;
+        }
+        if facts.stop.is_some() {
+            return StopRequestStatus::AlreadyRequested;
+        }
+        facts.stop = Some(StopReport { reason, accepted_at });
+        drop(facts);
+        self.notify_change();
+        StopRequestStatus::Accepted
+    }
+
     /// Records the first accepted stop report and wakes lifecycle observers.
     ///
     /// # Parameters
