@@ -340,6 +340,43 @@ fn test_async_body_poll_panic_is_reported_and_releases_capacity() {
 }
 
 #[test]
+fn test_sync_and_async_panic_outcomes_survive_prior_stop() {
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let mut sync = manager
+        .try_submit(OperationOptions::default(), |scope| {
+            assert_eq!(
+                scope.request_stop(StopReason::UserCancelled),
+                StopRequestStatus::Accepted
+            );
+            panic!("sync panic after stop");
+            #[allow(unreachable_code)]
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    assert!(matches!(sync.wait_outcome().unwrap(), OperationOutcome::Panicked(_)));
+    sync.wait_settlement().unwrap();
+
+    let async_manager = manager.as_async();
+    let mut asynchronous = async_manager
+        .try_submit(OperationOptions::default(), |scope| async move {
+            assert_eq!(
+                scope.request_stop(StopReason::UserCancelled),
+                StopRequestStatus::Accepted
+            );
+            panic!("async panic after stop");
+            #[allow(unreachable_code)]
+            Ok::<(), ()>(())
+        })
+        .unwrap()
+        .into_sync();
+    assert!(matches!(
+        asynchronous.wait_outcome().unwrap(),
+        OperationOutcome::Panicked(_)
+    ));
+    asynchronous.wait_settlement().unwrap();
+}
+
+#[test]
 fn test_async_body_future_drop_panic_is_reported_and_releases_capacity() {
     let manager = AsyncOperationManager::new(ManagerOptions::default()).unwrap();
     let drops = Arc::new(Atomic::<usize>::new(0));

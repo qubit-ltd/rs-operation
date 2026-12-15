@@ -469,6 +469,7 @@ impl ScopeCore {
     ///   progress.
     pub(crate) fn bind_operation_core(&self, operation: &Arc<OperationCore>) {
         *lock(&self.operation_core) = Some(Arc::downgrade(operation));
+        self.context.bind_operation_core(operation);
         {
             let state = lock(&self.state);
             let progress = state
@@ -1047,10 +1048,7 @@ impl ScopeCore {
             return OperationOutcome::ChildFailed(failure);
         }
         if let Some(reason) = self.context.stop_reason() {
-            return OperationOutcome::Stopped(StopReport {
-                reason,
-                accepted_at: None,
-            });
+            return OperationOutcome::Stopped(self.stop_report(reason));
         }
         match result {
             Ok(value) => OperationOutcome::Succeeded(value),
@@ -1074,16 +1072,35 @@ impl ScopeCore {
     ///
     /// The outcome with required-child failure or stop state applied.
     pub(crate) fn resolve_typed_outcome<T, E>(&self, outcome: OperationOutcome<T, E>) -> OperationOutcome<T, E> {
+        if matches!(
+            outcome,
+            OperationOutcome::Panicked(_) | OperationOutcome::ExecutionFailed(_)
+        ) {
+            return outcome;
+        }
         if let Some(failure) = self.required_failure() {
             return OperationOutcome::ChildFailed(failure);
         }
         if let Some(reason) = self.context.stop_reason() {
-            return OperationOutcome::Stopped(StopReport {
-                reason,
-                accepted_at: None,
-            });
+            return OperationOutcome::Stopped(self.stop_report(reason));
         }
         outcome
+    }
+
+    /// Returns the accepted stop report, with a context-only fallback.
+    ///
+    /// # Parameters
+    ///
+    /// - `reason`: Context reason used if no operation report is available.
+    fn stop_report(&self, reason: StopReason) -> StopReport {
+        lock(&self.operation_core)
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .and_then(|operation| operation.stop_report())
+            .unwrap_or(StopReport {
+                reason,
+                accepted_at: None,
+            })
     }
 
     /// Ends child/resource admission, ends registered owners, and signals

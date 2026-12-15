@@ -211,8 +211,7 @@ impl PortableExecutor {
                 let Some(future) = future.as_mut() else {
                     continue;
                 };
-                let poll = future.as_mut().poll(&mut context);
-                poll
+                future.as_mut().poll(&mut context)
             };
             if poll.is_pending() {
                 completion.disarm();

@@ -79,7 +79,11 @@ fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
 fn handle<T: Send + 'static, E: Send + 'static>() -> (OperationHandle<T, E>, Arc<OutcomeSlot<T, E>>) {
     let core = OperationCore::new(OperationId::new_unique());
     let slot = Arc::new(OutcomeSlot::new(Arc::clone(&core)));
-    let handle = OperationHandle::new(Arc::clone(&core), Arc::clone(&slot), Arc::new(NoopStop));
+    let handle = OperationHandle::new(
+        Arc::clone(&core),
+        Arc::clone(&slot),
+        Arc::new(NoopStop(Arc::downgrade(&core))),
+    );
     (handle, slot)
 }
 
@@ -87,14 +91,22 @@ fn handle<T: Send + 'static, E: Send + 'static>() -> (OperationHandle<T, E>, Arc
 fn async_handle<T: Send + 'static, E: Send + 'static>() -> (AsyncOperationHandle<T, E>, Arc<OutcomeSlot<T, E>>) {
     let core = OperationCore::new(OperationId::new_unique());
     let slot = Arc::new(OutcomeSlot::new(Arc::clone(&core)));
-    let handle = AsyncOperationHandle::new(Arc::clone(&core), Arc::clone(&slot), Arc::new(NoopStop));
+    let handle = AsyncOperationHandle::new(
+        Arc::clone(&core),
+        Arc::clone(&slot),
+        Arc::new(NoopStop(Arc::downgrade(&core))),
+    );
     (handle, slot)
 }
 
-struct NoopStop;
+struct NoopStop(std::sync::Weak<OperationCore>);
 
 impl StopControl for NoopStop {
-    fn request_stop(&self, _reason: StopReason) {}
+    fn request_stop(&self, reason: StopReason) {
+        if let Some(core) = self.0.upgrade() {
+            core.record_stop_reason(reason);
+        }
+    }
 }
 
 #[test]
@@ -320,7 +332,7 @@ fn test_async_settlement_deadline_only_limits_observation() {
         Arc::new(|| false),
     );
     let slot = Arc::new(OutcomeSlot::<u32, ()>::new(Arc::clone(&core)));
-    let handle = AsyncOperationHandle::new(Arc::clone(&core), slot, Arc::new(NoopStop));
+    let handle = AsyncOperationHandle::new(Arc::clone(&core), slot, Arc::new(NoopStop(Arc::downgrade(&core))));
     let observer = handle.observer();
     let mut wait = std::pin::pin!(observer.wait_settlement_until(Deadline::at(now)));
     assert!(matches!(

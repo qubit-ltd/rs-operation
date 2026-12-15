@@ -424,6 +424,7 @@ fn test_stopped_scope_rejects_effects_and_stop_status_distinguishes_finished() {
     use qubit_operation::EffectFact;
     use qubit_operation::EffectRecord;
     use qubit_operation::EffectRecordError;
+    use qubit_operation::OperationOutcome;
     use qubit_operation::StopReason;
     use qubit_operation::StopRequestStatus;
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -446,7 +447,10 @@ fn test_stopped_scope_rejects_effects_and_stop_status_distinguishes_finished() {
             Ok::<_, ()>(())
         })
         .unwrap();
-    let _ = handle.wait_outcome().unwrap();
+    assert!(matches!(
+        handle.wait_outcome().unwrap(),
+        OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled
+    ));
     handle.wait_settlement().unwrap();
     let scope = saved.lock().unwrap().take().unwrap();
     assert_eq!(
@@ -485,22 +489,55 @@ fn test_parent_stop_reaches_operation_submitted_through_additional_group_view() 
                     Ok::<_, ()>(())
                 })
                 .unwrap();
-            started_rx.recv().unwrap();
-            assert_eq!(
-                scope.request_stop(StopReason::UserCancelled),
-                StopRequestStatus::Accepted
-            );
-            release_tx.send(()).unwrap();
             assert!(matches!(child.wait_outcome().unwrap(), OperationOutcome::Stopped(_)));
             child.wait_settlement().unwrap();
             Ok::<_, ()>(())
         })
         .unwrap();
-    assert!(matches!(
-        parent.wait_outcome().unwrap(),
-        OperationOutcome::ChildFailed(_)
-    ));
+    started_rx.recv().unwrap();
+    assert_eq!(
+        parent.request_stop(StopReason::UserCancelled),
+        StopRequestStatus::Accepted
+    );
+    release_tx.send(()).unwrap();
+    let parent_outcome = parent.wait_outcome().unwrap();
+    assert!(
+        matches!(parent_outcome, OperationOutcome::ChildFailed(_)),
+        "{parent_outcome:?}"
+    );
     parent.wait_settlement().unwrap();
+}
+
+#[test]
+fn test_scope_stop_is_immediately_visible_to_handle_and_drop_preserves_reason() {
+    use std::sync::mpsc;
+
+    use qubit_operation::StopReason;
+    use qubit_operation::StopRequestStatus;
+
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let (stopped_tx, stopped_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let handle = manager
+        .try_submit(Default::default(), move |scope| {
+            assert_eq!(scope.request_stop(StopReason::Timeout), StopRequestStatus::Accepted);
+            stopped_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    stopped_rx.recv().unwrap();
+    assert_eq!(handle.snapshot().stop.unwrap().reason, StopReason::Timeout);
+    assert_eq!(
+        handle.request_stop(StopReason::UserCancelled),
+        StopRequestStatus::AlreadyRequested
+    );
+    let observer = handle.observer();
+    drop(handle);
+    assert_eq!(observer.snapshot().stop.unwrap().reason, StopReason::Timeout);
+    release_tx.send(()).unwrap();
+    observer.wait_settlement().unwrap();
+    assert_eq!(observer.snapshot().stop.unwrap().reason, StopReason::Timeout);
 }
 
 #[test]

@@ -274,13 +274,28 @@ impl OperationCore {
     ///
     /// - `self`: The core receiving the stop report.
     /// - `stop`: Accepted stop reason and optional acceptance time.
-    pub(in crate::v02::operation) fn record_stop(&self, stop: StopReport) {
+    pub(crate) fn record_stop_reason(&self, reason: crate::v02::report::StopReason) {
+        let accepted_at = self.clock.as_ref().map(|clock| clock.now());
+        self.record_stop(StopReport { reason, accepted_at });
+    }
+
+    /// Records the first accepted stop report and wakes lifecycle observers.
+    ///
+    /// # Parameters
+    ///
+    /// - `stop`: The accepted stop reason and its acceptance time.
+    pub(crate) fn record_stop(&self, stop: StopReport) {
         let mut facts = lock(&self.facts);
         if facts.stop.is_none() {
             facts.stop = Some(stop);
         }
         drop(facts);
         self.notify_change();
+    }
+
+    /// Returns the first accepted stop report, if one has been recorded.
+    pub(crate) fn stop_report(&self) -> Option<StopReport> {
+        lock(&self.facts).stop.clone()
     }
 
     /// Publishes exactly one immutable settlement snapshot.
