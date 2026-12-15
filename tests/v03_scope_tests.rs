@@ -13,6 +13,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_operation::GroupBindingError;
 use qubit_operation::GroupOptions;
 use qubit_operation::ManagerCreateError;
@@ -540,8 +541,6 @@ fn test_execution_context_detects_every_bound_group_for_deadlock_checks() {
 #[test]
 fn test_resource_scope_reservations_commit_values_and_preserve_unreserved_owner() {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use qubit_operation::AsyncCleanup;
     use qubit_operation::CleanupContext;
@@ -559,14 +558,14 @@ fn test_resource_scope_reservations_commit_values_and_preserve_unreserved_owner(
             })
         }
     }
-    struct DropProbe(Arc<AtomicUsize>);
+    struct DropProbe(Arc<Atomic<usize>>);
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
-    let dropped = Arc::new(AtomicUsize::new(0));
+    let dropped = Arc::new(Atomic::<usize>::new(0));
     let dropped_in_body = Arc::clone(&dropped);
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let mut handle = manager
@@ -588,7 +587,7 @@ fn test_resource_scope_reservations_commit_values_and_preserve_unreserved_owner(
                 Err(qubit_operation::ResourceCapacityError::CapacityExceeded)
             ));
             assert_eq!(
-                dropped_in_body.load(Ordering::SeqCst),
+                dropped_in_body.load_seq_cst(),
                 0,
                 "failed reservation consumed an unrelated owner"
             );
@@ -601,7 +600,7 @@ fn test_resource_scope_reservations_commit_values_and_preserve_unreserved_owner(
         .unwrap();
     let _ = handle.wait_outcome().unwrap();
     handle.wait_settlement().unwrap();
-    assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    assert_eq!(dropped.load_seq_cst(), 1);
 }
 
 #[test]

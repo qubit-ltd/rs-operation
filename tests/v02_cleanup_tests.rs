@@ -6,9 +6,8 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
+use qubit_atomic::Atomic;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOptions;
@@ -17,16 +16,16 @@ use qubit_operation::ShutdownMode;
 
 #[test]
 fn test_body_result_and_resource_settlement_are_separate_facts() {
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let probe_drops = Arc::clone(&drops);
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let mut handle = manager
         .try_submit(OperationOptions::default(), move |scope| {
             /// Counts when the managed resource's value is dropped.
-            struct Count(Arc<AtomicUsize>);
+            struct Count(Arc<Atomic<usize>>);
             impl Drop for Count {
                 fn drop(&mut self) {
-                    self.0.fetch_add(1, Ordering::SeqCst);
+                    self.0.seq_cst().fetch_add(1);
                 }
             }
             let resource = scope.manage(Count(probe_drops)).unwrap();
@@ -40,7 +39,7 @@ fn test_body_result_and_resource_settlement_are_separate_facts() {
     ));
     let settlement = handle.wait_settlement().unwrap();
     assert!(settlement.all_released());
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
     let shutdown_report = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
     assert_eq!(shutdown_report.snapshot.cleaning_resources, 0);
 }

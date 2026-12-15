@@ -9,11 +9,10 @@ use std::future;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use qubit_atomic::Atomic;
 use qubit_operation::AdmissionError;
 use qubit_operation::AsyncCleanup;
 use qubit_operation::CleanupContext;
@@ -343,7 +342,7 @@ fn test_cancel_waits_for_noninterruptible_body_to_return() {
 struct FailingCleanup(Arc<Mutex<Option<ResourceId>>>);
 
 struct PanickingCleanup {
-    calls: AtomicUsize,
+    calls: Atomic<usize>,
     resource_id: Arc<Mutex<Option<ResourceId>>>,
     panic_on_retry: bool,
     retry_started: Option<mpsc::Sender<()>>,
@@ -352,7 +351,7 @@ struct PanickingCleanup {
 impl AsyncCleanup<usize> for PanickingCleanup {
     fn cleanup(self: Arc<Self>, resource: usize, _context: CleanupContext) -> CleanupFuture<usize> {
         Box::pin(async move {
-            if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            if self.calls.seq_cst().fetch_add(1) == 0 {
                 return CleanupOutcome::Failed {
                     failure: CleanupFailure {
                         resource_id: self.resource_id.lock().unwrap().unwrap(),
@@ -400,7 +399,7 @@ fn test_panicking_cleanup_future_is_published_as_unconfirmed_recovery() {
                 .manage_with(
                     17usize,
                     Arc::new(PanickingCleanup {
-                        calls: AtomicUsize::new(0),
+                        calls: Atomic::<usize>::new(0),
                         resource_id: Arc::clone(&cleanup_resource_id),
                         panic_on_retry: true,
                         retry_started: None,
@@ -436,7 +435,7 @@ fn test_panicking_cleanup_future_is_published_as_unconfirmed_recovery() {
                 .manage_with(
                     18usize,
                     Arc::new(PanickingCleanup {
-                        calls: AtomicUsize::new(0),
+                        calls: Atomic::<usize>::new(0),
                         resource_id: Arc::clone(&cleanup_resource_id),
                         panic_on_retry: false,
                         retry_started: Some(retry_started),

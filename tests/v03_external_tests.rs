@@ -13,6 +13,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::Atomic;
 use qubit_operation::AdmissionError;
 use qubit_operation::AsyncOperationManager;
 use qubit_operation::ChildOutcomeKind;
@@ -44,7 +45,7 @@ use qubit_operation::StopReason;
 use qubit_operation::StopRequestStatus;
 use qubit_operation::ThreadPoolExecutorOptions;
 
-struct DropPanicsOnDrop(Arc<std::sync::atomic::AtomicUsize>);
+struct DropPanicsOnDrop(Arc<Atomic<usize>>);
 
 const PANIC_PAYLOAD_SNAPSHOT: usize = 1 << 0;
 const PANIC_PAYLOAD_ACTIVATE: usize = 1 << 1;
@@ -57,42 +58,42 @@ const PANIC_PAYLOAD_SETTLEMENT: usize = 1 << 7;
 
 impl Drop for DropPanicsOnDrop {
     fn drop(&mut self) {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
         panic!("payload drop probe");
     }
 }
 
 struct Prepared {
-    activated: std::sync::atomic::AtomicUsize,
+    activated: Atomic<usize>,
     id: std::sync::Mutex<Option<OperationId>>,
-    release_ready: std::sync::atomic::AtomicBool,
+    release_ready: Atomic<bool>,
     release_waker: std::sync::Mutex<Option<std::task::Waker>>,
-    release_polls: std::sync::atomic::AtomicUsize,
-    fail_bind: std::sync::atomic::AtomicBool,
-    panic_bind_payload: std::sync::atomic::AtomicBool,
-    panic_payload_flags: std::sync::atomic::AtomicUsize,
-    payload_drop_attempts: Arc<std::sync::atomic::AtomicUsize>,
-    abandon_calls: std::sync::atomic::AtomicUsize,
+    release_polls: Atomic<usize>,
+    fail_bind: Atomic<bool>,
+    panic_bind_payload: Atomic<bool>,
+    panic_payload_flags: Atomic<usize>,
+    payload_drop_attempts: Arc<Atomic<usize>>,
+    abandon_calls: Atomic<usize>,
     activation_thread: std::sync::Mutex<Option<String>>,
     bind_gate: std::sync::Mutex<Option<BindGate>>,
-    stop_calls: std::sync::atomic::AtomicUsize,
-    outcome_ready: std::sync::atomic::AtomicBool,
+    stop_calls: Atomic<usize>,
+    outcome_ready: Atomic<bool>,
     outcome_waker: std::sync::Mutex<Option<Waker>>,
-    outcome_polls: std::sync::atomic::AtomicUsize,
+    outcome_polls: Atomic<usize>,
     outcome_ready_gate: std::sync::Mutex<Option<BindGate>>,
-    panic_snapshot: std::sync::atomic::AtomicBool,
-    panic_activate: std::sync::atomic::AtomicBool,
-    panic_flags: std::sync::atomic::AtomicUsize,
-    summary_ready: std::sync::atomic::AtomicBool,
+    panic_snapshot: Atomic<bool>,
+    panic_activate: Atomic<bool>,
+    panic_flags: Atomic<usize>,
+    summary_ready: Atomic<bool>,
     summary_waker: std::sync::Mutex<Option<Waker>>,
-    summary_polls: std::sync::atomic::AtomicUsize,
-    summary_kind: std::sync::atomic::AtomicUsize,
+    summary_polls: Atomic<usize>,
+    summary_kind: Atomic<usize>,
     summary_id: std::sync::Mutex<Option<OperationId>>,
     protocol_fault_id: std::sync::Mutex<Option<OperationId>>,
     typed_outcome: std::sync::Mutex<Option<OperationOutcome<usize, ()>>>,
-    settlement_ready: std::sync::atomic::AtomicBool,
+    settlement_ready: Atomic<bool>,
     settlement_waker: std::sync::Mutex<Option<Waker>>,
-    settlement_polls: std::sync::atomic::AtomicUsize,
+    settlement_polls: Atomic<usize>,
     domain_settlement_status: std::sync::Mutex<Option<SettlementStatus>>,
     captured_manager: std::sync::Mutex<Option<OperationManager>>,
     child_started_tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
@@ -118,16 +119,16 @@ impl OperationControl for Prepared {
     fn request_stop(&self, _: StopReason) {
         self.panic_if_requested(PANIC_PAYLOAD_STOP);
         assert_eq!(
-            self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 1,
+            self.panic_flags.load_seq_cst() & 1,
             0,
             "request_stop panic requested"
         );
-        self.stop_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.stop_calls.seq_cst().fetch_add(1);
     }
     fn snapshot(&self) -> ChildSnapshot {
         self.panic_if_requested(PANIC_PAYLOAD_SNAPSHOT);
         assert!(
-            !self.panic_snapshot.load(std::sync::atomic::Ordering::SeqCst),
+            !self.panic_snapshot.load_seq_cst(),
             "snapshot panic requested"
         );
         ChildSnapshot {
@@ -142,12 +143,12 @@ impl OperationControl for Prepared {
     fn poll_outcome(&self, cx: &mut Context<'_>) -> Poll<ChildOutcomeSummary> {
         self.panic_if_requested(PANIC_PAYLOAD_SUMMARY);
         assert_eq!(
-            self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 2,
+            self.panic_flags.load_seq_cst() & 2,
             0,
             "poll_outcome panic requested"
         );
-        self.summary_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if !self.summary_ready.load(std::sync::atomic::Ordering::SeqCst) {
+        self.summary_polls.seq_cst().fetch_add(1);
+        if !self.summary_ready.load_seq_cst() {
             *self.summary_waker.lock().unwrap() = Some(cx.waker().clone());
             return Poll::Pending;
         }
@@ -157,7 +158,7 @@ impl OperationControl for Prepared {
             .unwrap()
             .take()
             .unwrap_or_else(|| self.id.lock().unwrap().expect("bound before polling"));
-        let (kind, summary) = match self.summary_kind.load(std::sync::atomic::Ordering::SeqCst) {
+        let (kind, summary) = match self.summary_kind.load_seq_cst() {
             1 => (ChildOutcomeKind::Failed, "failed for a domain-specific reason"),
             2 => (ChildOutcomeKind::Stopped, "stopped by a policy decision"),
             3 => (ChildOutcomeKind::Failed, "failure classification mismatch"),
@@ -172,17 +173,17 @@ impl OperationControl for Prepared {
     fn poll_release(&self, cx: &mut Context<'_>) -> Poll<ChildRelease> {
         self.panic_if_requested(PANIC_PAYLOAD_RELEASE);
         assert_eq!(
-            self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 4,
+            self.panic_flags.load_seq_cst() & 4,
             0,
             "poll_release panic requested"
         );
-        self.release_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if !self.release_ready.load(std::sync::atomic::Ordering::SeqCst) {
+        self.release_polls.seq_cst().fetch_add(1);
+        if !self.release_ready.load_seq_cst() {
             *self.release_waker.lock().unwrap() = Some(cx.waker().clone());
             return Poll::Pending;
         }
         Poll::Ready(ChildRelease {
-            operation_id: if self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 64 != 0 {
+            operation_id: if self.panic_flags.load_seq_cst() & 64 != 0 {
                 self.protocol_fault_id.lock().unwrap().expect("fault ID set")
             } else {
                 self.id.lock().unwrap().expect("bound before polling")
@@ -193,16 +194,16 @@ impl OperationControl for Prepared {
     fn poll_settlement(&self, cx: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
         self.panic_if_requested(PANIC_PAYLOAD_SETTLEMENT);
         assert_eq!(
-            self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 8,
+            self.panic_flags.load_seq_cst() & 8,
             0,
             "poll_settlement panic requested"
         );
-        self.settlement_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if !self.settlement_ready.load(std::sync::atomic::Ordering::SeqCst) {
+        self.settlement_polls.seq_cst().fetch_add(1);
+        if !self.settlement_ready.load_seq_cst() {
             *self.settlement_waker.lock().unwrap() = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        let operation_id = if self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 128 != 0 {
+        let operation_id = if self.panic_flags.load_seq_cst() & 128 != 0 {
             self.protocol_fault_id.lock().unwrap().expect("fault ID set")
         } else {
             self.id.lock().unwrap().expect("bound before polling")
@@ -250,20 +251,20 @@ impl OperationControl for Prepared {
 
 impl Prepared {
     fn panic_if_requested(&self, flag: usize) {
-        if self.panic_payload_flags.load(std::sync::atomic::Ordering::SeqCst) & flag != 0 {
+        if self.panic_payload_flags.load_seq_cst() & flag != 0 {
             std::panic::panic_any(DropPanicsOnDrop(Arc::clone(&self.payload_drop_attempts)));
         }
     }
 
     fn release_settlement(&self) {
-        self.settlement_ready.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.settlement_ready.store_seq_cst(true);
         if let Some(waker) = self.settlement_waker.lock().unwrap().take() {
             waker.wake();
         }
     }
 
     fn release_summary(&self) {
-        self.summary_ready.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.summary_ready.store_seq_cst(true);
         if let Some(waker) = self.summary_waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -271,36 +272,36 @@ impl Prepared {
 
     fn ready_fixture() -> Arc<Self> {
         Arc::new(Self {
-            activated: std::sync::atomic::AtomicUsize::new(0),
+            activated: Atomic::<usize>::new(0),
             id: std::sync::Mutex::new(None),
-            release_ready: std::sync::atomic::AtomicBool::new(true),
+            release_ready: Atomic::<bool>::new(true),
             release_waker: std::sync::Mutex::new(None),
-            release_polls: std::sync::atomic::AtomicUsize::new(0),
-            fail_bind: std::sync::atomic::AtomicBool::new(false),
-            panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-            panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-            payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+            release_polls: Atomic::<usize>::new(0),
+            fail_bind: Atomic::<bool>::new(false),
+            panic_bind_payload: Atomic::<bool>::new(false),
+            panic_payload_flags: Atomic::<usize>::new(0),
+            payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+            abandon_calls: Atomic::<usize>::new(0),
             activation_thread: std::sync::Mutex::new(None),
             bind_gate: std::sync::Mutex::new(None),
-            stop_calls: std::sync::atomic::AtomicUsize::new(0),
-            outcome_ready: std::sync::atomic::AtomicBool::new(true),
+            stop_calls: Atomic::<usize>::new(0),
+            outcome_ready: Atomic::<bool>::new(true),
             outcome_waker: std::sync::Mutex::new(None),
-            outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+            outcome_polls: Atomic::<usize>::new(0),
             outcome_ready_gate: std::sync::Mutex::new(None),
-            panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-            panic_activate: std::sync::atomic::AtomicBool::new(false),
-            panic_flags: std::sync::atomic::AtomicUsize::new(0),
-            summary_ready: std::sync::atomic::AtomicBool::new(true),
+            panic_snapshot: Atomic::<bool>::new(false),
+            panic_activate: Atomic::<bool>::new(false),
+            panic_flags: Atomic::<usize>::new(0),
+            summary_ready: Atomic::<bool>::new(true),
             summary_waker: std::sync::Mutex::new(None),
-            summary_polls: std::sync::atomic::AtomicUsize::new(0),
-            summary_kind: std::sync::atomic::AtomicUsize::new(0),
+            summary_polls: Atomic::<usize>::new(0),
+            summary_kind: Atomic::<usize>::new(0),
             summary_id: std::sync::Mutex::new(None),
             protocol_fault_id: std::sync::Mutex::new(None),
             typed_outcome: std::sync::Mutex::new(None),
-            settlement_ready: std::sync::atomic::AtomicBool::new(true),
+            settlement_ready: Atomic::<bool>::new(true),
             settlement_waker: std::sync::Mutex::new(None),
-            settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+            settlement_polls: Atomic::<usize>::new(0),
             domain_settlement_status: std::sync::Mutex::new(None),
             captured_manager: std::sync::Mutex::new(None),
             child_started_tx: std::sync::Mutex::new(None),
@@ -311,14 +312,14 @@ impl Prepared {
     }
 
     fn release_outcome(&self) {
-        self.outcome_ready.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.outcome_ready.store_seq_cst(true);
         if let Some(waker) = self.outcome_waker.lock().unwrap().take() {
             waker.wake();
         }
     }
 
     fn release_inputs(&self) {
-        self.release_ready.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.release_ready.store_seq_cst(true);
         if let Some(waker) = self.release_waker.lock().unwrap().take() {
             waker.wake();
         }
@@ -331,7 +332,7 @@ fn test_external_payload_bind_drop_panic_does_not_escape() {
     let prepared = Prepared::ready_fixture();
     prepared
         .panic_bind_payload
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(true);
 
     let submitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         manager.try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -341,7 +342,7 @@ fn test_external_payload_bind_drop_panic_does_not_escape() {
         .unwrap()
         .expect("bind panic should remain an accepted setup failure");
     assert_eq!(
-        prepared.payload_drop_attempts.load(std::sync::atomic::Ordering::SeqCst),
+        prepared.payload_drop_attempts.load_seq_cst(),
         1
     );
     assert!(matches!(
@@ -365,7 +366,7 @@ fn test_external_payload_async_bind_drop_panic_does_not_escape() {
     let prepared = Prepared::ready_fixture();
     prepared
         .panic_bind_payload
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(true);
 
     let submitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         manager.try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -378,13 +379,13 @@ fn test_external_payload_async_bind_drop_panic_does_not_escape() {
         .unwrap()
         .expect("bind panic should remain an accepted setup failure");
     assert_eq!(
-        prepared.payload_drop_attempts.load(std::sync::atomic::Ordering::SeqCst),
+        prepared.payload_drop_attempts.load_seq_cst(),
         1
     );
     assert!(matches!(
         block_on_bounded(external.wait_outcome(), "async external outcome", || format!(
             "outcome_polls={}",
-            prepared.outcome_polls.load(std::sync::atomic::Ordering::SeqCst)
+            prepared.outcome_polls.load_seq_cst()
         ))
         .unwrap(),
         OperationOutcome::ExecutionFailed(_)
@@ -392,7 +393,7 @@ fn test_external_payload_async_bind_drop_panic_does_not_escape() {
     let _ = block_on_bounded(external.wait_settlement(), "async external settlement", || {
         format!(
             "settlement_polls={}",
-            prepared.settlement_polls.load(std::sync::atomic::Ordering::SeqCst)
+            prepared.settlement_polls.load_seq_cst()
         )
     });
 }
@@ -410,8 +411,8 @@ fn test_external_payload_driver_callback_matrix_preserves_progress() {
         let prepared = Prepared::ready_fixture();
         prepared
             .panic_payload_flags
-            .store(flag, std::sync::atomic::Ordering::SeqCst);
-        prepared.fail_bind.store(fail_bind, std::sync::atomic::Ordering::SeqCst);
+            .store_seq_cst(flag);
+        prepared.fail_bind.store_seq_cst(fail_bind);
         let handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
             .unwrap_or_else(|_| panic!("{name} payload fixture should be admitted"));
@@ -427,17 +428,17 @@ fn test_external_payload_driver_callback_matrix_preserves_progress() {
             "{name} preserves provider release evidence"
         );
         assert_eq!(
-            prepared.payload_drop_attempts.load(std::sync::atomic::Ordering::SeqCst),
+            prepared.payload_drop_attempts.load_seq_cst(),
             1,
             "{name} payload is consumed once"
         );
         assert_eq!(
-            prepared.activated.load(std::sync::atomic::Ordering::SeqCst),
+            prepared.activated.load_seq_cst(),
             expected_activated,
             "{name} activation strategy"
         );
         assert_eq!(
-            prepared.abandon_calls.load(std::sync::atomic::Ordering::SeqCst),
+            prepared.abandon_calls.load_seq_cst(),
             expected_abandoned,
             "{name} abandon strategy"
         );
@@ -471,13 +472,10 @@ fn test_external_protocol_fault_panics_are_queryable_and_stop_polling() {
         (0, ExternalProtocolPort::Settlement, true),
     ] {
         let prepared = Prepared::ready_fixture();
-        prepared.panic_flags.store(mask, std::sync::atomic::Ordering::SeqCst);
+        prepared.panic_flags.store_seq_cst(mask);
         if mismatch {
             *prepared.protocol_fault_id.lock().unwrap() = Some(foreign_id);
-            prepared.panic_flags.store(
-                if port == ExternalProtocolPort::Release { 64 } else { 128 },
-                std::sync::atomic::Ordering::SeqCst,
-            );
+            prepared.panic_flags.store_seq_cst(if port == ExternalProtocolPort::Release { 64 } else { 128 });
         }
         let mut handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -500,13 +498,13 @@ fn test_external_protocol_fault_panics_are_queryable_and_stop_polling() {
         assert_eq!(handle.external_protocol_faults().as_ref(), faults.as_ref());
         assert_eq!(observer.as_async().external_protocol_faults().as_ref(), faults.as_ref());
         let polls = match port {
-            ExternalProtocolPort::Release => prepared.release_polls.load(std::sync::atomic::Ordering::SeqCst),
-            ExternalProtocolPort::Settlement => prepared.settlement_polls.load(std::sync::atomic::Ordering::SeqCst),
+            ExternalProtocolPort::Release => prepared.release_polls.load_seq_cst(),
+            ExternalProtocolPort::Settlement => prepared.settlement_polls.load_seq_cst(),
         };
         std::thread::sleep(std::time::Duration::from_millis(2));
         let later_polls = match port {
-            ExternalProtocolPort::Release => prepared.release_polls.load(std::sync::atomic::Ordering::SeqCst),
-            ExternalProtocolPort::Settlement => prepared.settlement_polls.load(std::sync::atomic::Ordering::SeqCst),
+            ExternalProtocolPort::Release => prepared.release_polls.load_seq_cst(),
+            ExternalProtocolPort::Settlement => prepared.settlement_polls.load_seq_cst(),
         };
         assert_eq!(polls, later_polls, "faulted port must stop polling");
         assert!(matches!(
@@ -663,10 +661,10 @@ impl PreparedExternalOperation<usize, ()> for Prepared {
                 ready = changed.wait(ready).unwrap();
             }
         }
-        if self.panic_bind_payload.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.panic_bind_payload.load_seq_cst() {
             std::panic::panic_any(DropPanicsOnDrop(Arc::clone(&self.payload_drop_attempts)));
         }
-        if self.fail_bind.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.fail_bind.load_seq_cst() {
             return Err(ExternalBindError::Failed(ExecutionFailure {
                 operation_id: id,
                 summary: DiagnosticSummary::new("bind failed after claim"),
@@ -676,13 +674,13 @@ impl PreparedExternalOperation<usize, ()> for Prepared {
         Ok(())
     }
     fn activate(self: Arc<Self>, scope: OperationScope) -> Result<(), ExecutionFailure> {
-        self.activated.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.activated.seq_cst().fetch_add(1);
         self.panic_if_requested(PANIC_PAYLOAD_ACTIVATE);
         assert!(
-            !self.panic_activate.load(std::sync::atomic::Ordering::SeqCst),
+            !self.panic_activate.load_seq_cst(),
             "activate panic requested"
         );
-        if self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 32 != 0 {
+        if self.panic_flags.load_seq_cst() & 32 != 0 {
             return Err(ExecutionFailure {
                 operation_id: self.id.lock().unwrap().expect("bound before activation"),
                 summary: DiagnosticSummary::new("activate returned an error"),
@@ -691,7 +689,7 @@ impl PreparedExternalOperation<usize, ()> for Prepared {
         }
         *self.activation_thread.lock().unwrap() = std::thread::current().name().map(str::to_owned);
         *self.captured_manager.lock().unwrap() = Some(scope.manager());
-        if self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 256 != 0 {
+        if self.panic_flags.load_seq_cst() & 256 != 0 {
             let _resource = scope
                 .manage(DropPanicsOnDrop(Arc::clone(&self.payload_drop_attempts)))
                 .expect("test recovery resource should be admitted");
@@ -721,18 +719,18 @@ impl PreparedExternalOperation<usize, ()> for Prepared {
         Ok(())
     }
     fn abandon(self: Arc<Self>) {
-        self.abandon_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.abandon_calls.seq_cst().fetch_add(1);
         self.panic_if_requested(PANIC_PAYLOAD_ABANDON);
     }
     fn poll_take_outcome(&self, cx: &mut Context<'_>) -> Poll<OperationOutcome<usize, ()>> {
         self.panic_if_requested(PANIC_PAYLOAD_TAKE_OUTCOME);
         assert_eq!(
-            self.panic_flags.load(std::sync::atomic::Ordering::SeqCst) & 16,
+            self.panic_flags.load_seq_cst() & 16,
             0,
             "poll_take_outcome panic requested"
         );
-        self.outcome_polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        if !self.outcome_ready.load(std::sync::atomic::Ordering::SeqCst) {
+        self.outcome_polls.seq_cst().fetch_add(1);
+        if !self.outcome_ready.load_seq_cst() {
             *self.outcome_waker.lock().unwrap() = Some(cx.waker().clone());
             if let Some(sender) = self.driver_waiting_tx.lock().unwrap().take() {
                 let _ = sender.send(());
@@ -761,36 +759,36 @@ impl PreparedExternalOperation<usize, ()> for Prepared {
 fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcome() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Arc::new(Prepared {
-        activated: std::sync::atomic::AtomicUsize::new(0),
+        activated: Atomic::<usize>::new(0),
         id: std::sync::Mutex::new(None),
-        release_ready: std::sync::atomic::AtomicBool::new(false),
+        release_ready: Atomic::<bool>::new(false),
         release_waker: std::sync::Mutex::new(None),
-        release_polls: std::sync::atomic::AtomicUsize::new(0),
-        fail_bind: std::sync::atomic::AtomicBool::new(false),
-        panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-        panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-        payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+        release_polls: Atomic::<usize>::new(0),
+        fail_bind: Atomic::<bool>::new(false),
+        panic_bind_payload: Atomic::<bool>::new(false),
+        panic_payload_flags: Atomic::<usize>::new(0),
+        payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+        abandon_calls: Atomic::<usize>::new(0),
         activation_thread: std::sync::Mutex::new(None),
         bind_gate: std::sync::Mutex::new(None),
-        stop_calls: std::sync::atomic::AtomicUsize::new(0),
-        outcome_ready: std::sync::atomic::AtomicBool::new(false),
+        stop_calls: Atomic::<usize>::new(0),
+        outcome_ready: Atomic::<bool>::new(false),
         outcome_waker: std::sync::Mutex::new(None),
-        outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+        outcome_polls: Atomic::<usize>::new(0),
         outcome_ready_gate: std::sync::Mutex::new(None),
-        panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-        panic_activate: std::sync::atomic::AtomicBool::new(false),
-        panic_flags: std::sync::atomic::AtomicUsize::new(0),
-        summary_ready: std::sync::atomic::AtomicBool::new(true),
+        panic_snapshot: Atomic::<bool>::new(false),
+        panic_activate: Atomic::<bool>::new(false),
+        panic_flags: Atomic::<usize>::new(0),
+        summary_ready: Atomic::<bool>::new(true),
         summary_waker: std::sync::Mutex::new(None),
-        summary_polls: std::sync::atomic::AtomicUsize::new(0),
-        summary_kind: std::sync::atomic::AtomicUsize::new(0),
+        summary_polls: Atomic::<usize>::new(0),
+        summary_kind: Atomic::<usize>::new(0),
         summary_id: std::sync::Mutex::new(None),
         protocol_fault_id: std::sync::Mutex::new(None),
         typed_outcome: std::sync::Mutex::new(None),
-        settlement_ready: std::sync::atomic::AtomicBool::new(true),
+        settlement_ready: Atomic::<bool>::new(true),
         settlement_waker: std::sync::Mutex::new(None),
-        settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+        settlement_polls: Atomic::<usize>::new(0),
         domain_settlement_status: std::sync::Mutex::new(None),
         captured_manager: std::sync::Mutex::new(None),
         child_started_tx: std::sync::Mutex::new(None),
@@ -822,7 +820,7 @@ fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcom
     outcome_ready_rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("driver must reach the Ready outcome poll");
-    let outcome_polls_after_ready = prepared.outcome_polls.load(std::sync::atomic::Ordering::SeqCst);
+    let outcome_polls_after_ready = prepared.outcome_polls.load_seq_cst();
     assert!(
         outcome_polls_after_ready >= 2,
         "Pending and Ready polls must both be observed"
@@ -830,9 +828,9 @@ fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcom
     let (ready, changed) = &*outcome_ready_proceed;
     *ready.lock().unwrap() = true;
     changed.notify_all();
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert!(prepared.release_polls.load(std::sync::atomic::Ordering::SeqCst) >= 1);
-    let polls_without_release = prepared.release_polls.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(prepared.activated.load_seq_cst(), 1);
+    assert!(prepared.release_polls.load_seq_cst() >= 1);
+    let polls_without_release = prepared.release_polls.load_seq_cst();
     assert!(polls_without_release >= 1, "release port was observed before waiting");
     prepared.release_inputs();
     let report = match handle.wait_settlement_for(std::time::Duration::from_secs(5)).unwrap() {
@@ -842,7 +840,7 @@ fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcom
         }
     };
     assert_eq!(
-        prepared.outcome_polls.load(std::sync::atomic::Ordering::SeqCst),
+        prepared.outcome_polls.load_seq_cst(),
         outcome_polls_after_ready,
         "the unique typed outcome must not be polled again after Ready"
     );
@@ -855,8 +853,8 @@ fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcom
     assert_eq!(external.effects_total, 2);
     assert_eq!(external.effect_overflow, 1);
     assert!(report.all_released());
-    assert!(prepared.outcome_polls.load(std::sync::atomic::Ordering::SeqCst) >= 1);
-    assert!(prepared.stop_calls.load(std::sync::atomic::Ordering::SeqCst) >= 1);
+    assert!(prepared.outcome_polls.load_seq_cst() >= 1);
+    assert!(prepared.stop_calls.load_seq_cst() >= 1);
     let second = manager
         .try_submit_external::<usize, (), _>(OperationOptions::default(), Arc::clone(&prepared))
         .err()
@@ -864,43 +862,43 @@ fn test_accepted_external_task_is_bound_activated_and_delivers_its_unique_outcom
     let (reason, returned) = second.into_parts();
     assert_eq!(reason, AdmissionError::AlreadyBound);
     assert!(Arc::ptr_eq(&returned, &prepared));
-    assert_eq!(prepared.abandon_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(prepared.abandon_calls.load_seq_cst(), 0);
 }
 
 #[test]
 fn test_post_claim_bind_failure_is_accepted_and_abandoned_once() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Arc::new(Prepared {
-        activated: std::sync::atomic::AtomicUsize::new(0),
+        activated: Atomic::<usize>::new(0),
         id: std::sync::Mutex::new(None),
-        release_ready: std::sync::atomic::AtomicBool::new(true),
+        release_ready: Atomic::<bool>::new(true),
         release_waker: std::sync::Mutex::new(None),
-        release_polls: std::sync::atomic::AtomicUsize::new(0),
-        fail_bind: std::sync::atomic::AtomicBool::new(true),
-        panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-        panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-        payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+        release_polls: Atomic::<usize>::new(0),
+        fail_bind: Atomic::<bool>::new(true),
+        panic_bind_payload: Atomic::<bool>::new(false),
+        panic_payload_flags: Atomic::<usize>::new(0),
+        payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+        abandon_calls: Atomic::<usize>::new(0),
         activation_thread: std::sync::Mutex::new(None),
         bind_gate: std::sync::Mutex::new(None),
-        stop_calls: std::sync::atomic::AtomicUsize::new(0),
-        outcome_ready: std::sync::atomic::AtomicBool::new(true),
+        stop_calls: Atomic::<usize>::new(0),
+        outcome_ready: Atomic::<bool>::new(true),
         outcome_waker: std::sync::Mutex::new(None),
-        outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+        outcome_polls: Atomic::<usize>::new(0),
         outcome_ready_gate: std::sync::Mutex::new(None),
-        panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-        panic_activate: std::sync::atomic::AtomicBool::new(false),
-        panic_flags: std::sync::atomic::AtomicUsize::new(0),
-        summary_ready: std::sync::atomic::AtomicBool::new(true),
+        panic_snapshot: Atomic::<bool>::new(false),
+        panic_activate: Atomic::<bool>::new(false),
+        panic_flags: Atomic::<usize>::new(0),
+        summary_ready: Atomic::<bool>::new(true),
         summary_waker: std::sync::Mutex::new(None),
-        summary_polls: std::sync::atomic::AtomicUsize::new(0),
-        summary_kind: std::sync::atomic::AtomicUsize::new(0),
+        summary_polls: Atomic::<usize>::new(0),
+        summary_kind: Atomic::<usize>::new(0),
         summary_id: std::sync::Mutex::new(None),
         protocol_fault_id: std::sync::Mutex::new(None),
         typed_outcome: std::sync::Mutex::new(None),
-        settlement_ready: std::sync::atomic::AtomicBool::new(true),
+        settlement_ready: Atomic::<bool>::new(true),
         settlement_waker: std::sync::Mutex::new(None),
-        settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+        settlement_polls: Atomic::<usize>::new(0),
         domain_settlement_status: std::sync::Mutex::new(None),
         captured_manager: std::sync::Mutex::new(None),
         child_started_tx: std::sync::Mutex::new(None),
@@ -915,8 +913,8 @@ fn test_post_claim_bind_failure_is_accepted_and_abandoned_once() {
         handle.wait_outcome().unwrap(),
         OperationOutcome::ExecutionFailed(_)
     ));
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(prepared.abandon_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(prepared.activated.load_seq_cst(), 0);
+    assert_eq!(prepared.abandon_calls.load_seq_cst(), 1);
     handle.wait_settlement().unwrap();
 }
 
@@ -926,39 +924,39 @@ fn test_stop_during_bind_wins_before_commit_and_abandons_without_activation() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let proceed = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let prepared = Arc::new(Prepared {
-        activated: std::sync::atomic::AtomicUsize::new(0),
+        activated: Atomic::<usize>::new(0),
         id: std::sync::Mutex::new(None),
-        release_ready: std::sync::atomic::AtomicBool::new(true),
+        release_ready: Atomic::<bool>::new(true),
         release_waker: std::sync::Mutex::new(None),
-        release_polls: std::sync::atomic::AtomicUsize::new(0),
-        fail_bind: std::sync::atomic::AtomicBool::new(false),
-        panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-        panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-        payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+        release_polls: Atomic::<usize>::new(0),
+        fail_bind: Atomic::<bool>::new(false),
+        panic_bind_payload: Atomic::<bool>::new(false),
+        panic_payload_flags: Atomic::<usize>::new(0),
+        payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+        abandon_calls: Atomic::<usize>::new(0),
         activation_thread: std::sync::Mutex::new(None),
         bind_gate: std::sync::Mutex::new(Some(BindGate {
             entered: entered_tx,
             proceed: Arc::clone(&proceed),
         })),
-        stop_calls: std::sync::atomic::AtomicUsize::new(0),
-        outcome_ready: std::sync::atomic::AtomicBool::new(true),
+        stop_calls: Atomic::<usize>::new(0),
+        outcome_ready: Atomic::<bool>::new(true),
         outcome_waker: std::sync::Mutex::new(None),
-        outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+        outcome_polls: Atomic::<usize>::new(0),
         outcome_ready_gate: std::sync::Mutex::new(None),
-        panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-        panic_activate: std::sync::atomic::AtomicBool::new(false),
-        panic_flags: std::sync::atomic::AtomicUsize::new(0),
-        summary_ready: std::sync::atomic::AtomicBool::new(true),
+        panic_snapshot: Atomic::<bool>::new(false),
+        panic_activate: Atomic::<bool>::new(false),
+        panic_flags: Atomic::<usize>::new(0),
+        summary_ready: Atomic::<bool>::new(true),
         summary_waker: std::sync::Mutex::new(None),
-        summary_polls: std::sync::atomic::AtomicUsize::new(0),
-        summary_kind: std::sync::atomic::AtomicUsize::new(0),
+        summary_polls: Atomic::<usize>::new(0),
+        summary_kind: Atomic::<usize>::new(0),
         summary_id: std::sync::Mutex::new(None),
         protocol_fault_id: std::sync::Mutex::new(None),
         typed_outcome: std::sync::Mutex::new(None),
-        settlement_ready: std::sync::atomic::AtomicBool::new(true),
+        settlement_ready: Atomic::<bool>::new(true),
         settlement_waker: std::sync::Mutex::new(None),
-        settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+        settlement_polls: Atomic::<usize>::new(0),
         domain_settlement_status: std::sync::Mutex::new(None),
         captured_manager: std::sync::Mutex::new(None),
         child_started_tx: std::sync::Mutex::new(None),
@@ -984,8 +982,8 @@ fn test_stop_during_bind_wins_before_commit_and_abandons_without_activation() {
     })
     .expect("claimed submission remains accepted after stop");
     assert!(matches!(handle.wait_outcome().unwrap(), OperationOutcome::Stopped(_)));
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(prepared.abandon_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(prepared.activated.load_seq_cst(), 0);
+    assert_eq!(prepared.abandon_calls.load_seq_cst(), 1);
     handle.wait_settlement().unwrap();
 }
 
@@ -1010,39 +1008,39 @@ fn test_parent_close_during_bind_keeps_claimed_child_tracked_and_stopped() {
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let proceed = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let prepared = Arc::new(Prepared {
-        activated: std::sync::atomic::AtomicUsize::new(0),
+        activated: Atomic::<usize>::new(0),
         id: std::sync::Mutex::new(None),
-        release_ready: std::sync::atomic::AtomicBool::new(true),
+        release_ready: Atomic::<bool>::new(true),
         release_waker: std::sync::Mutex::new(None),
-        release_polls: std::sync::atomic::AtomicUsize::new(0),
-        fail_bind: std::sync::atomic::AtomicBool::new(false),
-        panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-        panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-        payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+        release_polls: Atomic::<usize>::new(0),
+        fail_bind: Atomic::<bool>::new(false),
+        panic_bind_payload: Atomic::<bool>::new(false),
+        panic_payload_flags: Atomic::<usize>::new(0),
+        payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+        abandon_calls: Atomic::<usize>::new(0),
         activation_thread: std::sync::Mutex::new(None),
         bind_gate: std::sync::Mutex::new(Some(BindGate {
             entered: entered_tx,
             proceed: Arc::clone(&proceed),
         })),
-        stop_calls: std::sync::atomic::AtomicUsize::new(0),
-        outcome_ready: std::sync::atomic::AtomicBool::new(true),
+        stop_calls: Atomic::<usize>::new(0),
+        outcome_ready: Atomic::<bool>::new(true),
         outcome_waker: std::sync::Mutex::new(None),
-        outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+        outcome_polls: Atomic::<usize>::new(0),
         outcome_ready_gate: std::sync::Mutex::new(None),
-        panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-        panic_activate: std::sync::atomic::AtomicBool::new(false),
-        panic_flags: std::sync::atomic::AtomicUsize::new(0),
-        summary_ready: std::sync::atomic::AtomicBool::new(true),
+        panic_snapshot: Atomic::<bool>::new(false),
+        panic_activate: Atomic::<bool>::new(false),
+        panic_flags: Atomic::<usize>::new(0),
+        summary_ready: Atomic::<bool>::new(true),
         summary_waker: std::sync::Mutex::new(None),
-        summary_polls: std::sync::atomic::AtomicUsize::new(0),
-        summary_kind: std::sync::atomic::AtomicUsize::new(0),
+        summary_polls: Atomic::<usize>::new(0),
+        summary_kind: Atomic::<usize>::new(0),
         summary_id: std::sync::Mutex::new(None),
         protocol_fault_id: std::sync::Mutex::new(None),
         typed_outcome: std::sync::Mutex::new(None),
-        settlement_ready: std::sync::atomic::AtomicBool::new(true),
+        settlement_ready: Atomic::<bool>::new(true),
         settlement_waker: std::sync::Mutex::new(None),
-        settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+        settlement_polls: Atomic::<usize>::new(0),
         domain_settlement_status: std::sync::Mutex::new(None),
         captured_manager: std::sync::Mutex::new(None),
         child_started_tx: std::sync::Mutex::new(None),
@@ -1073,8 +1071,8 @@ fn test_parent_close_during_bind_keeps_claimed_child_tracked_and_stopped() {
     })
     .expect("a claimed child remains accepted while parent closes");
     assert!(matches!(child.wait_outcome().unwrap(), OperationOutcome::Stopped(_)));
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(prepared.abandon_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(prepared.activated.load_seq_cst(), 0);
+    assert_eq!(prepared.abandon_calls.load_seq_cst(), 1);
     child.wait_settlement().unwrap();
     parent.wait_settlement().unwrap();
 }
@@ -1084,36 +1082,36 @@ fn test_already_bound_claim_rolls_back_provisional_parent_child_link() {
     let first_manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let second_manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Arc::new(Prepared {
-        activated: std::sync::atomic::AtomicUsize::new(0),
+        activated: Atomic::<usize>::new(0),
         id: std::sync::Mutex::new(None),
-        release_ready: std::sync::atomic::AtomicBool::new(true),
+        release_ready: Atomic::<bool>::new(true),
         release_waker: std::sync::Mutex::new(None),
-        release_polls: std::sync::atomic::AtomicUsize::new(0),
-        fail_bind: std::sync::atomic::AtomicBool::new(false),
-        panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-        panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-        payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+        release_polls: Atomic::<usize>::new(0),
+        fail_bind: Atomic::<bool>::new(false),
+        panic_bind_payload: Atomic::<bool>::new(false),
+        panic_payload_flags: Atomic::<usize>::new(0),
+        payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+        abandon_calls: Atomic::<usize>::new(0),
         activation_thread: std::sync::Mutex::new(None),
         bind_gate: std::sync::Mutex::new(None),
-        stop_calls: std::sync::atomic::AtomicUsize::new(0),
-        outcome_ready: std::sync::atomic::AtomicBool::new(true),
+        stop_calls: Atomic::<usize>::new(0),
+        outcome_ready: Atomic::<bool>::new(true),
         outcome_waker: std::sync::Mutex::new(None),
-        outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+        outcome_polls: Atomic::<usize>::new(0),
         outcome_ready_gate: std::sync::Mutex::new(None),
-        panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-        panic_activate: std::sync::atomic::AtomicBool::new(false),
-        panic_flags: std::sync::atomic::AtomicUsize::new(0),
-        summary_ready: std::sync::atomic::AtomicBool::new(true),
+        panic_snapshot: Atomic::<bool>::new(false),
+        panic_activate: Atomic::<bool>::new(false),
+        panic_flags: Atomic::<usize>::new(0),
+        summary_ready: Atomic::<bool>::new(true),
         summary_waker: std::sync::Mutex::new(None),
-        summary_polls: std::sync::atomic::AtomicUsize::new(0),
-        summary_kind: std::sync::atomic::AtomicUsize::new(0),
+        summary_polls: Atomic::<usize>::new(0),
+        summary_kind: Atomic::<usize>::new(0),
         summary_id: std::sync::Mutex::new(None),
         protocol_fault_id: std::sync::Mutex::new(None),
         typed_outcome: std::sync::Mutex::new(None),
-        settlement_ready: std::sync::atomic::AtomicBool::new(true),
+        settlement_ready: Atomic::<bool>::new(true),
         settlement_waker: std::sync::Mutex::new(None),
-        settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+        settlement_polls: Atomic::<usize>::new(0),
         domain_settlement_status: std::sync::Mutex::new(None),
         captured_manager: std::sync::Mutex::new(None),
         child_started_tx: std::sync::Mutex::new(None),
@@ -1156,36 +1154,36 @@ fn test_already_bound_claim_rolls_back_provisional_parent_child_link() {
 fn test_dropping_handle_does_not_drop_driver_owner_or_release_obligation() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Arc::new(Prepared {
-        activated: std::sync::atomic::AtomicUsize::new(0),
+        activated: Atomic::<usize>::new(0),
         id: std::sync::Mutex::new(None),
-        release_ready: std::sync::atomic::AtomicBool::new(false),
+        release_ready: Atomic::<bool>::new(false),
         release_waker: std::sync::Mutex::new(None),
-        release_polls: std::sync::atomic::AtomicUsize::new(0),
-        fail_bind: std::sync::atomic::AtomicBool::new(false),
-        panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-        panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-        payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+        release_polls: Atomic::<usize>::new(0),
+        fail_bind: Atomic::<bool>::new(false),
+        panic_bind_payload: Atomic::<bool>::new(false),
+        panic_payload_flags: Atomic::<usize>::new(0),
+        payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+        abandon_calls: Atomic::<usize>::new(0),
         activation_thread: std::sync::Mutex::new(None),
         bind_gate: std::sync::Mutex::new(None),
-        stop_calls: std::sync::atomic::AtomicUsize::new(0),
-        outcome_ready: std::sync::atomic::AtomicBool::new(true),
+        stop_calls: Atomic::<usize>::new(0),
+        outcome_ready: Atomic::<bool>::new(true),
         outcome_waker: std::sync::Mutex::new(None),
-        outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+        outcome_polls: Atomic::<usize>::new(0),
         outcome_ready_gate: std::sync::Mutex::new(None),
-        panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-        panic_activate: std::sync::atomic::AtomicBool::new(false),
-        panic_flags: std::sync::atomic::AtomicUsize::new(0),
-        summary_ready: std::sync::atomic::AtomicBool::new(true),
+        panic_snapshot: Atomic::<bool>::new(false),
+        panic_activate: Atomic::<bool>::new(false),
+        panic_flags: Atomic::<usize>::new(0),
+        summary_ready: Atomic::<bool>::new(true),
         summary_waker: std::sync::Mutex::new(None),
-        summary_polls: std::sync::atomic::AtomicUsize::new(0),
-        summary_kind: std::sync::atomic::AtomicUsize::new(0),
+        summary_polls: Atomic::<usize>::new(0),
+        summary_kind: Atomic::<usize>::new(0),
         summary_id: std::sync::Mutex::new(None),
         protocol_fault_id: std::sync::Mutex::new(None),
         typed_outcome: std::sync::Mutex::new(None),
-        settlement_ready: std::sync::atomic::AtomicBool::new(true),
+        settlement_ready: Atomic::<bool>::new(true),
         settlement_waker: std::sync::Mutex::new(None),
-        settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+        settlement_polls: Atomic::<usize>::new(0),
         domain_settlement_status: std::sync::Mutex::new(None),
         captured_manager: std::sync::Mutex::new(None),
         child_started_tx: std::sync::Mutex::new(None),
@@ -1202,7 +1200,7 @@ fn test_dropping_handle_does_not_drop_driver_owner_or_release_obligation() {
     let shutdown = manager.request_shutdown(ShutdownMode::Cancel);
     prepared.release_inputs();
     assert_eq!(shutdown.wait().unwrap().snapshot.active_operations, 0);
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(prepared.activated.load_seq_cst(), 1);
 }
 
 #[test]
@@ -1211,7 +1209,7 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
     let snapshot_panics = Prepared::ready_fixture();
     snapshot_panics
         .panic_snapshot
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(true);
     let mut snapshot_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&snapshot_panics))
         .unwrap();
@@ -1219,9 +1217,9 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
         snapshot_handle.wait_outcome().unwrap(),
         OperationOutcome::ExecutionFailed(_)
     ));
-    assert_eq!(snapshot_panics.activated.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(snapshot_panics.activated.load_seq_cst(), 0);
     assert_eq!(
-        snapshot_panics.abandon_calls.load(std::sync::atomic::Ordering::SeqCst),
+        snapshot_panics.abandon_calls.load_seq_cst(),
         1
     );
     snapshot_handle.wait_settlement().unwrap();
@@ -1229,7 +1227,7 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
     let activation_panics = Prepared::ready_fixture();
     activation_panics
         .panic_activate
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(true);
     let mut activation_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&activation_panics))
         .unwrap();
@@ -1237,11 +1235,11 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
         activation_handle.wait_outcome().unwrap(),
         OperationOutcome::ExecutionFailed(_)
     ));
-    assert_eq!(activation_panics.activated.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(activation_panics.activated.load_seq_cst(), 1);
     assert_eq!(
         activation_panics
             .abandon_calls
-            .load(std::sync::atomic::Ordering::SeqCst),
+            .load_seq_cst(),
         0
     );
     activation_handle.wait_settlement().unwrap();
@@ -1249,7 +1247,7 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
     let activation_error = Prepared::ready_fixture();
     activation_error
         .panic_flags
-        .store(32, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(32);
     let mut error_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&activation_error))
         .unwrap();
@@ -1257,9 +1255,9 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
         error_handle.wait_outcome().unwrap(),
         OperationOutcome::ExecutionFailed(_)
     ));
-    assert_eq!(activation_error.activated.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(activation_error.activated.load_seq_cst(), 1);
     assert_eq!(
-        activation_error.abandon_calls.load(std::sync::atomic::Ordering::SeqCst),
+        activation_error.abandon_calls.load_seq_cst(),
         0
     );
     error_handle.wait_settlement().unwrap();
@@ -1271,25 +1269,25 @@ fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
     let stop_panics = Prepared::ready_fixture();
     stop_panics
         .outcome_ready
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(false);
     let _release_outcome_on_drop = ReleaseOutcomeOnDrop(Arc::clone(&stop_panics));
     let (driver_waiting_tx, driver_waiting_rx) = std::sync::mpsc::channel();
     *stop_panics.driver_waiting_tx.lock().unwrap() = Some(driver_waiting_tx);
-    stop_panics.panic_flags.store(1, std::sync::atomic::Ordering::SeqCst);
+    stop_panics.panic_flags.store_seq_cst(1);
     stop_panics
         .panic_payload_flags
-        .store(PANIC_PAYLOAD_STOP, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(PANIC_PAYLOAD_STOP);
     let stop_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&stop_panics))
         .unwrap();
     recv_bounded(&driver_waiting_rx, "external outcome poll pending", || {
         format!(
             "activated={}, outcome_polls={}",
-            stop_panics.activated.load(std::sync::atomic::Ordering::SeqCst),
-            stop_panics.outcome_polls.load(std::sync::atomic::Ordering::SeqCst)
+            stop_panics.activated.load_seq_cst(),
+            stop_panics.outcome_polls.load_seq_cst()
         )
     });
-    assert_eq!(stop_panics.activated.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(stop_panics.activated.load_seq_cst(), 1);
     assert_eq!(
         stop_handle.request_stop(StopReason::UserCancelled),
         StopRequestStatus::Accepted
@@ -1301,7 +1299,7 @@ fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
     assert_eq!(
         stop_panics
             .payload_drop_attempts
-            .load(std::sync::atomic::Ordering::SeqCst),
+            .load_seq_cst(),
         1
     );
 
@@ -1309,10 +1307,10 @@ fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
         let prepared = Prepared::ready_fixture();
         prepared
             .panic_flags
-            .store(panic_bit, std::sync::atomic::Ordering::SeqCst);
+            .store_seq_cst(panic_bit);
         prepared
             .panic_payload_flags
-            .store(payload_bit, std::sync::atomic::Ordering::SeqCst);
+            .store_seq_cst(payload_bit);
         let handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
             .unwrap();
@@ -1320,7 +1318,7 @@ fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
         assert!(matches!(outcome, OperationOutcome::ExecutionFailed(_)));
         assert_eq!(settlement.status, SettlementStatus::Released);
         assert_eq!(
-            prepared.payload_drop_attempts.load(std::sync::atomic::Ordering::SeqCst),
+            prepared.payload_drop_attempts.load_seq_cst(),
             1
         );
     }
@@ -1340,17 +1338,17 @@ fn test_external_payload_release_and_settlement_panics_keep_scope_pending_withou
         let prepared = Prepared::ready_fixture();
         prepared
             .panic_flags
-            .store(panic_bit, std::sync::atomic::Ordering::SeqCst);
+            .store_seq_cst(panic_bit);
         prepared
             .panic_payload_flags
-            .store(payload_bit, std::sync::atomic::Ordering::SeqCst);
+            .store_seq_cst(payload_bit);
         let handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
             .unwrap();
         let observer = handle.observer();
         assert!(matches!(wait_outcome_bounded(handle), OperationOutcome::Succeeded(7)));
         assert_eq!(
-            prepared.payload_drop_attempts.load(std::sync::atomic::Ordering::SeqCst),
+            prepared.payload_drop_attempts.load_seq_cst(),
             1
         );
         assert!(matches!(
@@ -1361,7 +1359,7 @@ fn test_external_payload_release_and_settlement_panics_keep_scope_pending_withou
         ));
         let shutdown = manager.request_shutdown(ShutdownMode::Drain);
         assert_eq!(shutdown.snapshot().active_operations, 1);
-        assert_eq!(prepared.abandon_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(prepared.abandon_calls.load_seq_cst(), 0);
         // Each case intentionally leaves one driver pending because the
         // adapter panicked before supplying required lifecycle evidence.
         // Leak only this bounded test manager so executor teardown cannot wait
@@ -1376,14 +1374,14 @@ fn test_external_payload_release_and_settlement_panics_keep_scope_pending_withou
 fn test_typed_result_waits_for_matching_summary_when_facts_arrive_out_of_order() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Prepared::ready_fixture();
-    prepared.summary_ready.store(false, std::sync::atomic::Ordering::SeqCst);
+    prepared.summary_ready.store_seq_cst(false);
     let handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
         .unwrap();
     let observer = handle.observer();
     wait_for_counter(
         "summary poll",
-        || prepared.summary_polls.load(std::sync::atomic::Ordering::SeqCst),
+        || prepared.summary_polls.load_seq_cst(),
         || format!("{:?}", observer.snapshot()),
     );
     let mut async_handle = handle.into_async();
@@ -1425,7 +1423,7 @@ fn test_external_summary_diagnostics_are_free_for_failed_and_stopped_outcomes() 
     ] {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let prepared = Prepared::ready_fixture();
-        prepared.summary_kind.store(kind, std::sync::atomic::Ordering::SeqCst);
+        prepared.summary_kind.store_seq_cst(kind);
         *prepared.typed_outcome.lock().unwrap() = Some(outcome);
         let mut handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -1493,7 +1491,7 @@ fn test_external_summary_rejects_wrong_classification_and_identity() {
     first_handle.wait_settlement().unwrap();
 
     let wrong_kind = Prepared::ready_fixture();
-    wrong_kind.summary_kind.store(3, std::sync::atomic::Ordering::SeqCst);
+    wrong_kind.summary_kind.store_seq_cst(3);
     let mut handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&wrong_kind))
         .unwrap();
@@ -1522,7 +1520,7 @@ fn test_external_summary_rejects_wrong_classification_and_identity() {
 fn test_external_frame_ends_at_typed_outcome_while_release_is_still_pending() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Prepared::ready_fixture();
-    prepared.release_ready.store(false, std::sync::atomic::Ordering::SeqCst);
+    prepared.release_ready.store_seq_cst(false);
     let handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
         .unwrap();
@@ -1549,9 +1547,9 @@ fn test_external_frame_ends_at_typed_outcome_while_release_is_still_pending() {
         handle.wait_settlement_for(std::time::Duration::from_secs(5)).unwrap(),
         SettlementWait::Ready(_)
     ));
-    let release_polls_after_ready = prepared.release_polls.load(std::sync::atomic::Ordering::SeqCst);
+    let release_polls_after_ready = prepared.release_polls.load_seq_cst();
     assert_eq!(
-        prepared.release_polls.load(std::sync::atomic::Ordering::SeqCst),
+        prepared.release_polls.load_seq_cst(),
         release_polls_after_ready,
         "the driver must not poll release again after Ready"
     );
@@ -1563,14 +1561,14 @@ fn test_typed_outcome_precedes_settlement_and_ready_settlement_is_not_repolled()
     let prepared = Prepared::ready_fixture();
     prepared
         .settlement_ready
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(false);
     let mut handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
         .unwrap();
     assert!(matches!(handle.wait_outcome().unwrap(), OperationOutcome::Succeeded(7)));
     wait_for_counter(
         "settlement poll",
-        || prepared.settlement_polls.load(std::sync::atomic::Ordering::SeqCst),
+        || prepared.settlement_polls.load_seq_cst(),
         || format!("{:?}", handle.observer().snapshot()),
     );
     assert!(matches!(
@@ -1579,9 +1577,9 @@ fn test_typed_outcome_precedes_settlement_and_ready_settlement_is_not_repolled()
     ));
     prepared.release_settlement();
     handle.wait_settlement().unwrap();
-    let ready_polls = prepared.settlement_polls.load(std::sync::atomic::Ordering::SeqCst);
+    let ready_polls = prepared.settlement_polls.load_seq_cst();
     assert_eq!(
-        prepared.settlement_polls.load(std::sync::atomic::Ordering::SeqCst),
+        prepared.settlement_polls.load_seq_cst(),
         ready_polls,
         "the driver must not poll settlement again after Ready"
     );
@@ -1642,8 +1640,8 @@ fn test_concurrent_managers_claim_one_shared_arc_once() {
     };
     assert!(matches!(winner.wait_outcome().unwrap(), OperationOutcome::Succeeded(7)));
     winner.wait_settlement().unwrap();
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 1);
-    assert_eq!(prepared.abandon_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(prepared.activated.load_seq_cst(), 1);
+    assert_eq!(prepared.abandon_calls.load_seq_cst(), 0);
 }
 
 #[test]
@@ -1725,10 +1723,10 @@ fn test_sync_external_child_can_progress_without_releasing_driver() {
     };
     let manager = OperationManager::new(options).unwrap();
     let probe = Prepared::ready_fixture();
-    probe.release_ready.store(false, std::sync::atomic::Ordering::SeqCst);
-    probe.outcome_ready.store(false, std::sync::atomic::Ordering::SeqCst);
-    probe.summary_ready.store(false, std::sync::atomic::Ordering::SeqCst);
-    probe.settlement_ready.store(false, std::sync::atomic::Ordering::SeqCst);
+    probe.release_ready.store_seq_cst(false);
+    probe.outcome_ready.store_seq_cst(false);
+    probe.summary_ready.store_seq_cst(false);
+    probe.settlement_ready.store_seq_cst(false);
     let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
     let (waiting_tx, waiting_rx) = std::sync::mpsc::channel();
     let (started_tx, started_rx) = std::sync::mpsc::channel();
@@ -1859,7 +1857,7 @@ fn test_sync_external_rejects_when_async_capacity_is_full_without_claiming_arc()
     assert_eq!(reason, AdmissionError::Busy);
     assert!(Arc::ptr_eq(&returned, &prepared));
     assert!(prepared.id.lock().unwrap().is_none(), "rejection occurs before bind");
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(prepared.activated.load_seq_cst(), 0);
 }
 
 #[test]
@@ -1902,7 +1900,7 @@ fn test_sync_external_uses_async_capacity_when_sync_pool_is_busy() {
         OperationOutcome::Succeeded(7)
     ));
     external.wait_settlement().unwrap();
-    assert_eq!(prepared.activated.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(prepared.activated.load_seq_cst(), 1);
 
     release_tx.send(()).unwrap();
     assert!(matches!(
@@ -1921,36 +1919,36 @@ fn test_sync_external_uses_async_capacity_when_sync_pool_is_busy() {
 fn test_async_manager_drives_external_activation_on_portable_executor() {
     let manager = AsyncOperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Arc::new(Prepared {
-        activated: std::sync::atomic::AtomicUsize::new(0),
+        activated: Atomic::<usize>::new(0),
         id: std::sync::Mutex::new(None),
-        release_ready: std::sync::atomic::AtomicBool::new(true),
+        release_ready: Atomic::<bool>::new(true),
         release_waker: std::sync::Mutex::new(None),
-        release_polls: std::sync::atomic::AtomicUsize::new(0),
-        fail_bind: std::sync::atomic::AtomicBool::new(false),
-        panic_bind_payload: std::sync::atomic::AtomicBool::new(false),
-        panic_payload_flags: std::sync::atomic::AtomicUsize::new(0),
-        payload_drop_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-        abandon_calls: std::sync::atomic::AtomicUsize::new(0),
+        release_polls: Atomic::<usize>::new(0),
+        fail_bind: Atomic::<bool>::new(false),
+        panic_bind_payload: Atomic::<bool>::new(false),
+        panic_payload_flags: Atomic::<usize>::new(0),
+        payload_drop_attempts: Arc::new(Atomic::<usize>::new(0)),
+        abandon_calls: Atomic::<usize>::new(0),
         activation_thread: std::sync::Mutex::new(None),
         bind_gate: std::sync::Mutex::new(None),
-        stop_calls: std::sync::atomic::AtomicUsize::new(0),
-        outcome_ready: std::sync::atomic::AtomicBool::new(true),
+        stop_calls: Atomic::<usize>::new(0),
+        outcome_ready: Atomic::<bool>::new(true),
         outcome_waker: std::sync::Mutex::new(None),
-        outcome_polls: std::sync::atomic::AtomicUsize::new(0),
+        outcome_polls: Atomic::<usize>::new(0),
         outcome_ready_gate: std::sync::Mutex::new(None),
-        panic_snapshot: std::sync::atomic::AtomicBool::new(false),
-        panic_activate: std::sync::atomic::AtomicBool::new(false),
-        panic_flags: std::sync::atomic::AtomicUsize::new(0),
-        summary_ready: std::sync::atomic::AtomicBool::new(true),
+        panic_snapshot: Atomic::<bool>::new(false),
+        panic_activate: Atomic::<bool>::new(false),
+        panic_flags: Atomic::<usize>::new(0),
+        summary_ready: Atomic::<bool>::new(true),
         summary_waker: std::sync::Mutex::new(None),
-        summary_polls: std::sync::atomic::AtomicUsize::new(0),
-        summary_kind: std::sync::atomic::AtomicUsize::new(0),
+        summary_polls: Atomic::<usize>::new(0),
+        summary_kind: Atomic::<usize>::new(0),
         summary_id: std::sync::Mutex::new(None),
         protocol_fault_id: std::sync::Mutex::new(None),
         typed_outcome: std::sync::Mutex::new(None),
-        settlement_ready: std::sync::atomic::AtomicBool::new(true),
+        settlement_ready: Atomic::<bool>::new(true),
         settlement_waker: std::sync::Mutex::new(None),
-        settlement_polls: std::sync::atomic::AtomicUsize::new(0),
+        settlement_polls: Atomic::<usize>::new(0),
         domain_settlement_status: std::sync::Mutex::new(None),
         captured_manager: std::sync::Mutex::new(None),
         child_started_tx: std::sync::Mutex::new(None),
@@ -1964,7 +1962,7 @@ fn test_async_manager_drives_external_activation_on_portable_executor() {
     assert!(matches!(
         block_on_bounded(handle.wait_outcome(), "async manager external outcome", || format!(
             "outcome_polls={}",
-            prepared.outcome_polls.load(std::sync::atomic::Ordering::SeqCst)
+            prepared.outcome_polls.load_seq_cst()
         ))
         .unwrap(),
         OperationOutcome::Succeeded(7)
@@ -1980,7 +1978,7 @@ fn test_async_manager_drives_external_activation_on_portable_executor() {
     block_on_bounded(handle.wait_settlement(), "async manager external settlement", || {
         format!(
             "settlement_polls={}",
-            prepared.settlement_polls.load(std::sync::atomic::Ordering::SeqCst)
+            prepared.settlement_polls.load_seq_cst()
         )
     });
 }
@@ -2071,8 +2069,8 @@ fn test_parent_external_child_reuses_draining_group_slot() {
     let prepared = Prepared::ready_fixture();
     prepared
         .settlement_ready
-        .store(false, std::sync::atomic::Ordering::SeqCst);
-    prepared.panic_flags.store(256, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(false);
+    prepared.panic_flags.store_seq_cst(256);
     let mut child = parent_manager
         .as_async()
         .try_submit_external_as_child(OperationOptions::default(), Arc::clone(&prepared))
@@ -2137,7 +2135,7 @@ fn test_group_unsettled_count_covers_claimed_external_bind_before_registration()
     let prepared = Prepared::ready_fixture();
     prepared
         .settlement_ready
-        .store(false, std::sync::atomic::Ordering::SeqCst);
+        .store_seq_cst(false);
     let (bind_entered_tx, bind_entered_rx) = std::sync::mpsc::channel();
     let proceed = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     *prepared.bind_gate.lock().unwrap() = Some(BindGate {
