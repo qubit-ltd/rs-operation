@@ -106,23 +106,11 @@ impl<T: Send + 'static, E: Send + 'static> OperationHandle<T, E> {
     #[must_use = "check whether the stop request was accepted"]
     pub fn request_stop(&self, reason: StopReason) -> StopRequestStatus {
         let parts = self.parts();
-        if parts.core.stop_report().is_some() {
-            return StopRequestStatus::AlreadyRequested;
-        }
-        if parts.core.execution() == ExecutionPhase::Finished {
-            return StopRequestStatus::AlreadyFinished;
-        }
-        parts.stop.request_stop(reason);
+        let status = parts.stop.request_stop(reason);
         if let Some(report) = parts.core.stop_report() {
             let _ = parts.slot.request_stop(report.reason);
         }
-        if parts.core.stop_report().is_some() {
-            StopRequestStatus::Accepted
-        } else if parts.slot.stop_report().is_some() {
-            StopRequestStatus::AlreadyRequested
-        } else {
-            StopRequestStatus::AlreadyFinished
-        }
+        status
     }
 
     /// Creates an untyped read-only view of this operation.

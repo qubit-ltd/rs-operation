@@ -553,6 +553,56 @@ fn test_scope_stop_is_immediately_visible_to_handle_and_drop_preserves_reason() 
 }
 
 #[test]
+fn test_concurrent_scope_and_handle_stop_requests_have_one_winner_each_round() {
+    use std::sync::Barrier;
+    use std::sync::mpsc;
+
+    use qubit_operation::StopReason;
+    use qubit_operation::StopRequestStatus;
+
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    for _ in 0..32 {
+        let (started_tx, started_rx) = mpsc::channel();
+        let (status_tx, status_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let barrier = Arc::new(Barrier::new(2));
+        let body_barrier = Arc::clone(&barrier);
+        let mut handle = manager
+            .try_submit(Default::default(), move |scope| {
+                started_tx.send(()).unwrap();
+                body_barrier.wait();
+                let status = scope.request_stop(StopReason::Timeout);
+                status_tx.send(status).unwrap();
+                release_rx.recv().unwrap();
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        started_rx.recv().unwrap();
+        barrier.wait();
+        let handle_status = handle.request_stop(StopReason::UserCancelled);
+        let scope_status = status_rx.recv().unwrap();
+        release_tx.send(()).unwrap();
+        let _ = handle.wait_outcome().unwrap();
+        handle.wait_settlement().unwrap();
+        let statuses = [handle_status, scope_status];
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|status| **status == StopRequestStatus::Accepted)
+                .count(),
+            1
+        );
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|status| **status == StopRequestStatus::AlreadyRequested)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn test_service_scope_registered_with_every_inherited_group() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let first = manager.group(GroupOptions { capacity: 3 }).unwrap();

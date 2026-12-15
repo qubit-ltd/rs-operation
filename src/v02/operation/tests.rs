@@ -102,9 +102,11 @@ fn async_handle<T: Send + 'static, E: Send + 'static>() -> (AsyncOperationHandle
 struct NoopStop(std::sync::Weak<OperationCore>);
 
 impl StopControl for NoopStop {
-    fn request_stop(&self, reason: StopReason) {
+    fn request_stop(&self, reason: StopReason) -> StopRequestStatus {
         if let Some(core) = self.0.upgrade() {
-            core.record_stop_reason(reason);
+            core.request_stop_status_for_test(reason)
+        } else {
+            StopRequestStatus::AlreadyFinished
         }
     }
 }
@@ -118,6 +120,42 @@ fn test_take_outcome_exactly_once() {
         Ok(Some(OperationOutcome::Succeeded(73)))
     ));
     assert_eq!(handle.try_take_outcome().unwrap_err(), OutcomeError::AlreadyTaken);
+}
+
+#[test]
+fn test_concurrent_handle_stop_requests_have_one_winner_each_round() {
+    use std::sync::Barrier;
+
+    for _ in 0..32 {
+        let (handle, _slot) = handle::<u32, ()>();
+        let handle = Arc::new(handle);
+        let barrier = Arc::new(Barrier::new(3));
+        let mut workers = Vec::new();
+        for reason in [StopReason::UserCancelled, StopReason::Timeout] {
+            let handle = Arc::clone(&handle);
+            let barrier = Arc::clone(&barrier);
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                handle.request_stop(reason)
+            }));
+        }
+        barrier.wait();
+        let statuses: Vec<_> = workers.into_iter().map(|worker| worker.join().unwrap()).collect();
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|status| **status == StopRequestStatus::Accepted)
+                .count(),
+            1
+        );
+        assert_eq!(
+            statuses
+                .iter()
+                .filter(|status| **status == StopRequestStatus::AlreadyRequested)
+                .count(),
+            1
+        );
+    }
 }
 
 #[test]

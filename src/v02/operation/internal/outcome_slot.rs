@@ -21,6 +21,7 @@ use crate::v02::operation::internal::DELIVERY_TAKEN;
 use crate::v02::report::OperationOutcome;
 use crate::v02::report::OutcomeError;
 use crate::v02::report::StopReason;
+#[cfg(test)]
 use crate::v02::report::StopReport;
 
 /// One-shot callback invoked when an outcome is delivered or discarded.
@@ -136,6 +137,20 @@ impl<T, E> OutcomeSlot<T, E> {
         true
     }
 
+    /// Returns the stop report recorded for this operation, if any.
+    ///
+    /// # Parameters
+    ///
+    /// - `self`: The slot whose stop report is read.
+    ///
+    /// # Returns
+    ///
+    /// The accepted stop request, if one was recorded.
+    #[cfg(test)]
+    pub(crate) fn stop_report(&self) -> Option<StopReport> {
+        self.cell.stop_report().or_else(|| self.core.stop_report())
+    }
+
     /// Takes an outcome without blocking when one is ready.
     ///
     /// # Parameters
@@ -215,19 +230,6 @@ impl<T, E> OutcomeSlot<T, E> {
             self.core.mark_discarded();
             self.notify_delivery(OutcomeDelivery::Discarded);
         }
-    }
-
-    /// Returns the stop report recorded for this operation, if any.
-    ///
-    /// # Parameters
-    ///
-    /// - `self`: The slot whose stop report is read.
-    ///
-    /// # Returns
-    ///
-    /// The accepted stop request, if one was recorded.
-    pub(crate) fn stop_report(&self) -> Option<StopReport> {
-        self.cell.stop_report().or_else(|| self.core.stop_report())
     }
 
     /// Records outcome delivery and invokes the installed handoff callback.

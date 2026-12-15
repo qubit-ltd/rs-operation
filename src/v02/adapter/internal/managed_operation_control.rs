@@ -24,6 +24,7 @@ use crate::v02::report::ChildSnapshot;
 use crate::v02::report::SettlementReport;
 use crate::v02::report::StopReason;
 use crate::v02::report::StopReport;
+use crate::v02::report::StopRequestStatus;
 use crate::v02::scope::ScopeCore;
 
 /// Manager-owned observation bridge for one real operation scope.
@@ -244,8 +245,8 @@ impl StopControl for ManagedOperationControl {
     /// # Parameters
     ///
     /// * `reason` identifies why the parent asks the operation to stop.
-    fn request_stop(&self, reason: StopReason) {
-        OperationControl::request_stop(self, reason);
+    fn request_stop(&self, reason: StopReason) -> StopRequestStatus {
+        self.scope.request_stop_status(reason)
     }
 }
 
