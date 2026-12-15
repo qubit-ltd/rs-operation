@@ -6,11 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
-
 /// Provides process-wide nonce values for recovery-transfer receipts.
-static NEXT_RECOVERY_TRANSFER: AtomicU64 = AtomicU64::new(1);
+use qubit_atomic::Atomic;
+static NEXT_RECOVERY_TRANSFER: Atomic<u64> = Atomic::<u64>::const_new(1);
 
 /// Allocates a nonce for a recovery-transfer receipt.
 ///
@@ -21,5 +19,5 @@ static NEXT_RECOVERY_TRANSFER: AtomicU64 = AtomicU64::new(1);
 ///
 /// The allocated nonce.
 pub(in crate::v02::resource::recovery) fn next_transfer_nonce() -> u64 {
-    NEXT_RECOVERY_TRANSFER.fetch_add(1, Ordering::Relaxed)
+    NEXT_RECOVERY_TRANSFER.relaxed().fetch_add(1)
 }

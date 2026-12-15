@@ -505,12 +505,10 @@ fn progress_rank(progress: ResourceProgress) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::sync::Condvar;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -542,11 +540,11 @@ mod tests {
         }
     }
 
-    struct CountingWake(std::sync::Arc<AtomicUsize>);
+    struct CountingWake(std::sync::Arc<Atomic<usize>>);
 
     impl Wake for CountingWake {
         fn wake(self: std::sync::Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1_usize);
         }
     }
 
@@ -554,7 +552,7 @@ mod tests {
     fn test_progress_waker_panic_does_not_block_recovery_publication() {
         let completion = ScopeCompletion::new();
         let notify = std::sync::Arc::new(crate::v02::internal::notify::Notify::new());
-        let observed_wakes = std::sync::Arc::new(AtomicUsize::new(0));
+        let observed_wakes = std::sync::Arc::new(Atomic::<usize>::new(0));
         let mut panicking = Box::pin(notify.notified());
         let panicking_waker = Waker::from(std::sync::Arc::new(PanickingWake));
         assert!(matches!(
@@ -577,17 +575,17 @@ mod tests {
             }
         }));
         let (report_sender, report_receiver) = mpsc::channel();
-        let reports = std::sync::Arc::new(AtomicUsize::new(0));
+        let reports = std::sync::Arc::new(Atomic::<usize>::new(0));
         let observed_reports = std::sync::Arc::clone(&reports);
         completion.set_callback(Box::new(move |report| {
-            observed_reports.fetch_add(1, Ordering::SeqCst);
+            observed_reports.seq_cst().fetch_add(1_usize);
             report_sender.send(report).unwrap();
         }));
-        let registrations = std::sync::Arc::new(AtomicUsize::new(0));
+        let registrations = std::sync::Arc::new(Atomic::<usize>::new(0));
         let observed_registrations = std::sync::Arc::clone(&registrations);
         completion.set_recovery_callback(std::sync::Arc::new(move |_, present| {
             assert!(present);
-            observed_registrations.fetch_add(1, Ordering::SeqCst);
+            observed_registrations.seq_cst().fetch_add(1_usize);
         }));
         completion.seal(1);
 
@@ -611,7 +609,7 @@ mod tests {
         }));
 
         assert!(result.is_ok(), "observer panic escaped recovery publication");
-        assert_eq!(observed_wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(observed_wakes.load_seq_cst(), 1);
         assert_eq!(
             report_receiver
                 .recv_timeout(Duration::from_secs(2))
@@ -620,8 +618,8 @@ mod tests {
                 .len(),
             1
         );
-        assert_eq!(registrations.load(Ordering::SeqCst), 1);
-        assert_eq!(reports.load(Ordering::SeqCst), 1);
+        assert_eq!(registrations.load_seq_cst(), 1);
+        assert_eq!(reports.load_seq_cst(), 1);
         assert!(matches!(
             report_receiver.try_recv(),
             Err(mpsc::TryRecvError::Disconnected)
@@ -829,10 +827,10 @@ mod tests {
     #[test]
     fn test_reentrant_reservation_release_cannot_publish_during_recovery_registration() {
         let completion = ScopeCompletion::new();
-        let report_published = std::sync::Arc::new(AtomicBool::new(false));
+        let report_published = std::sync::Arc::new(Atomic::new(false));
         let published_callback = std::sync::Arc::clone(&report_published);
         completion.set_callback(Box::new(move |_| {
-            published_callback.store(true, Ordering::SeqCst);
+            published_callback.store_seq_cst(true);
         }));
         completion.seal(2);
 
@@ -842,7 +840,7 @@ mod tests {
             assert!(present);
             callback_completion.release_pending_reservation();
             assert!(
-                !callback_published.load(Ordering::SeqCst),
+                !callback_published.load_seq_cst(),
                 "reentrant readiness change published before registration returned"
             );
         }));
@@ -853,7 +851,7 @@ mod tests {
             std::sync::Arc::new(()),
         )));
         completion.complete(id, None, None, Some(recovery));
-        assert!(report_published.load(Ordering::SeqCst));
+        assert!(report_published.load_seq_cst());
     }
 
     #[test]
@@ -861,11 +859,11 @@ mod tests {
         let completion = ScopeCompletion::new();
         let (report_sender, report_receiver) = mpsc::channel();
         completion.set_callback(Box::new(move |report| report_sender.send(report).unwrap()));
-        let registrations = std::sync::Arc::new(AtomicUsize::new(0));
+        let registrations = std::sync::Arc::new(Atomic::<usize>::new(0));
         let observed_registrations = std::sync::Arc::clone(&registrations);
         completion.set_recovery_callback(std::sync::Arc::new(move |_, present| {
             assert!(present);
-            observed_registrations.fetch_add(1, Ordering::SeqCst);
+            observed_registrations.seq_cst().fetch_add(1_usize);
         }));
         completion.seal(1);
 
@@ -885,7 +883,7 @@ mod tests {
         let report = report_receiver.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(report.recoveries.len(), 1);
         assert_eq!(report.recoveries[0].id(), first_id);
-        assert_eq!(registrations.load(Ordering::SeqCst), 1);
+        assert_eq!(registrations.load_seq_cst(), 1);
         assert!(matches!(
             report_receiver.try_recv(),
             Err(mpsc::TryRecvError::Disconnected)

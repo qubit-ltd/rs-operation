@@ -13,7 +13,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::PoisonError;
-use std::sync::atomic::Ordering;
 
 use super::internal::NEXT_TRANSFER_NONCE;
 use super::internal::TRANSFER_TRANSACTION;
@@ -215,7 +214,7 @@ impl<T> TransferRegistry<T> {
         }
 
         let resource = members[0];
-        let nonce = NEXT_TRANSFER_NONCE.fetch_add(1, Ordering::Relaxed);
+        let nonce = NEXT_TRANSFER_NONCE.relaxed().fetch_add(1);
         Ok(ResourceTransfer {
             members: members.to_vec().into(),
             source_scope: self.scope,

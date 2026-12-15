@@ -6,9 +6,8 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 
 use crate::v02::report::CleanupDependencyError;
 use crate::v02::report::ManagerId;
@@ -43,11 +42,11 @@ fn test_dependent_holds_prerequisite_lease_until_its_cleanup() {
     let scope = ResourceScopeId::new_unique();
     let prerequisite = rid(manager, 1);
     let dependent = rid(manager, 2);
-    let drops = Arc::new(AtomicUsize::new(0));
-    struct Lease(Arc<AtomicUsize>);
+    let drops = Arc::new(Atomic::<usize>::new(0));
+    struct Lease(Arc<Atomic<usize>>);
     impl Drop for Lease {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -69,7 +68,7 @@ fn test_dependent_holds_prerequisite_lease_until_its_cleanup() {
         "the prerequisite cleanup should finish successfully"
     );
     assert_eq!(
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         0,
         "the lease must remain held until dependent cleanup"
     );
@@ -82,7 +81,7 @@ fn test_dependent_holds_prerequisite_lease_until_its_cleanup() {
         "the dependent cleanup should finish successfully"
     );
     assert_eq!(
-        drops.load(Ordering::SeqCst),
+        drops.load_seq_cst(),
         1,
         "dependent cleanup should release the prerequisite lease exactly once"
     );

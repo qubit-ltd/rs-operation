@@ -10,7 +10,6 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 use std::thread;
 use std::thread::JoinHandle;
 
@@ -83,7 +82,7 @@ impl ThreadPoolExecutor {
         if options.worker_count == 0 || options.queue_capacity == 0 {
             return Err(ExecutorCreateError::InvalidOptions);
         }
-        let id = NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed);
+        let id = NEXT_POOL_ID.relaxed().fetch_add(1);
         let inner = Arc::new(PoolInner {
             id,
             worker_count: options.worker_count,

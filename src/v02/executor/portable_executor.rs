@@ -10,7 +10,6 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Waker;
 use std::thread;
@@ -192,15 +191,15 @@ impl PortableExecutor {
         loop {
             let task = lock(&self.inner.state).ready.pop_front();
             let Some(task) = task else { return false };
-            task.queued.store(false, Ordering::Release);
-            if task.completed.load(Ordering::Acquire) {
+            task.queued.store(false);
+            if task.completed.load() {
                 continue;
             }
             let waker = Waker::from(Arc::clone(&task));
             let mut context = Context::from_waker(&waker);
             let poll = {
                 let mut future = lock(&task.future);
-                if task.completed.load(Ordering::Acquire) {
+                if task.completed.load() {
                     continue;
                 }
                 let Some(future) = future.as_mut() else {
@@ -208,7 +207,7 @@ impl PortableExecutor {
                 };
                 let poll = future.as_mut().poll(&mut context);
                 if poll.is_ready() {
-                    task.completed.store(true, Ordering::Release);
+                    task.completed.store(true);
                 }
                 poll
             };

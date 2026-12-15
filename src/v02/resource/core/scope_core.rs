@@ -478,12 +478,11 @@ impl ScopeCore {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::collections::HashMap;
     use std::panic::AssertUnwindSafe;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
     use super::super::internal::State;
     use super::ScopeCompletion;
@@ -513,11 +512,11 @@ mod tests {
         fn enqueue(self: Box<Self>, _job: Box<dyn CleanupJob>) {}
     }
 
-    struct DropProbe(Arc<AtomicUsize>);
+    struct DropProbe(Arc<Atomic<usize>>);
 
     impl Drop for DropProbe {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -547,14 +546,14 @@ mod tests {
             }),
         });
         let reservation = core.reserve().unwrap();
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
 
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
             core.retain_reserved_inner(DropProbe(Arc::clone(&drops)), None, reservation, || None)
         }));
 
         assert!(result.is_err());
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         assert!(capacity.resource_registration().is_err());
     }
 }
