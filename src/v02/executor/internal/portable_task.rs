@@ -20,12 +20,17 @@ use qubit_atomic::Atomic;
 use super::PortableInner;
 use super::lock;
 
+/// One-shot hook run after a portable task releases its executor slot.
+type OnCompleteCallback = Box<dyn FnOnce() + Send + 'static>;
+
 /// Future task state shared by its executor queue and waker.
 pub(in crate::v02::executor) struct PortableTask {
     /// Weak executor reference that avoids a task-to-executor ownership cycle.
     pub(in crate::v02::executor) executor: Weak<PortableInner>,
     /// Future retained until it resolves or the task is otherwise completed.
     pub(in crate::v02::executor) future: Mutex<Option<Pin<Box<dyn Future<Output = ()> + Send + 'static>>>>,
+    /// Optional callback run after task cleanup and capacity notifications.
+    pub(in crate::v02::executor) on_complete: Mutex<Option<OnCompleteCallback>>,
     /// Whether a wake has already queued this task for polling.
     pub(in crate::v02::executor) queued: Atomic<bool>,
     /// Whether polling has completed and the task must no longer be scheduled.

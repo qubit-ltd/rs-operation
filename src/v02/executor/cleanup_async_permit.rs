@@ -40,4 +40,32 @@ impl CleanupAsyncPermit {
             future.await;
         });
     }
+
+    /// Submits a future and runs `on_complete` after cleanup capacity is
+    /// released.
+    ///
+    /// # Type Parameters
+    ///
+    /// - `F`: Async cleanup future submitted to the executor.
+    /// - `C`: Completion callback run after task cleanup.
+    ///
+    /// # Parameters
+    ///
+    /// - `self`: Permit retaining executor and manager cleanup capacity.
+    /// - `future`: Cleanup future to drive.
+    /// - `on_complete`: One-shot callback run after executor cleanup.
+    pub(crate) fn spawn_with_on_complete<F, C>(mut self, future: F, on_complete: C)
+    where
+        F: Future<Output = ()> + Send + 'static,
+        C: FnOnce() + Send + 'static,
+    {
+        let concurrency = self.concurrency.take().expect("cleanup permit is active");
+        self.executor.spawn_with_on_complete(
+            async move {
+                let _concurrency = concurrency;
+                future.await;
+            },
+            on_complete,
+        );
+    }
 }

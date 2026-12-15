@@ -126,6 +126,12 @@ mod tests {
         resource_id: ResourceId,
     }
 
+    struct FailForRounds {
+        calls: Atomic<usize>,
+        fail_rounds: usize,
+        resource_id: ResourceId,
+    }
+
     struct BarrierAction(Arc<Barrier>);
     impl RecoveryAction for BarrierAction {
         fn retry(
@@ -151,6 +157,26 @@ mod tests {
                 summary: DiagnosticSummary::new("temporary failure"),
                 source: None,
             })))
+        }
+    }
+
+    impl RecoveryAction for FailForRounds {
+        fn retry(
+            &self,
+            _payload: Arc<dyn std::any::Any + Send + Sync>,
+        ) -> Pin<Box<dyn Future<Output = Result<(), CleanupFailure>> + Send + 'static>> {
+            let fail = self.calls.seq_cst().fetch_add(1_usize) < self.fail_rounds;
+            let result = if fail {
+                Err(CleanupFailure {
+                    resource_id: self.resource_id,
+                    stage: CleanupStage::Drop,
+                    summary: DiagnosticSummary::new("temporary failure"),
+                    source: None,
+                })
+            } else {
+                Ok(())
+            };
+            Box::pin(std::future::ready(result))
         }
     }
     impl RecoveryAction for FailOnce {
@@ -675,6 +701,41 @@ mod tests {
             Err(crate::v02::report::RetryError::ExecutorUnavailable)
         ));
         drop(first);
+    }
+
+    #[test]
+    fn test_store_retries_publish_after_releasing_cleanup_slot() {
+        const FAILED_ROUNDS: usize = 64;
+        let manager = ManagerId::new_unique();
+        let resource_id = ResourceId::new(manager, 94, 1);
+        let group = Arc::new(RecoveryCore::new(
+            vec![resource_id],
+            Arc::new(()),
+            Arc::new(FailForRounds {
+                calls: Atomic::<usize>::new(0),
+                fail_rounds: FAILED_ROUNDS,
+                resource_id,
+            }),
+        ));
+        let handle = super::RecoveryHandle::new(Arc::clone(&group));
+        let store = super::RecoveryStore::new(RecoveryStoreOptions {
+            cleanup_concurrency: 1,
+            ..RecoveryStoreOptions::default()
+        })
+        .unwrap();
+        handle.transfer_to(&store).unwrap();
+
+        for _ in 0..FAILED_ROUNDS {
+            assert_eq!(
+                handle.try_retry().unwrap().wait().unwrap().recovery.phase,
+                RecoveryPhase::Pending
+            );
+        }
+        assert_eq!(
+            handle.try_retry().unwrap().wait().unwrap().recovery.phase,
+            RecoveryPhase::Resolved
+        );
+        assert!(super::block_on(store.request_shutdown().wait_async()).is_ok());
     }
 
     #[test]

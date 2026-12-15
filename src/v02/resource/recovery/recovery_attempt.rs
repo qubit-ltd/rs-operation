@@ -150,19 +150,28 @@ impl RecoveryAttempt {
         if let Some(mut run) = run {
             if let Some(permit) = run.permit.take() {
                 let observation = Arc::clone(&self.observation);
-                permit.spawn(async move {
-                    let payload = run.payload.as_ref().expect("attempt owns payload").clone();
-                    match retry_catching_panic(
-                        Arc::clone(run.action.as_ref().expect("attempt owns recovery action")),
-                        payload,
-                    )
-                    .await
-                    {
-                        Ok(result) => run.complete(result),
-                        Err((panic, future)) => run.complete_unconfirmed(panic, future),
-                    }
-                    publish_attempt(&observation, run.core.snapshot());
-                });
+                let core = Arc::clone(&run.core);
+                let snapshot = Arc::new(Mutex::new(None));
+                let saved_snapshot = Arc::clone(&snapshot);
+                permit.spawn_with_on_complete(
+                    async move {
+                        let payload = run.payload.as_ref().expect("attempt owns payload").clone();
+                        match retry_catching_panic(
+                            Arc::clone(run.action.as_ref().expect("attempt owns recovery action")),
+                            payload,
+                        )
+                        .await
+                        {
+                            Ok(result) => run.complete(result),
+                            Err((panic, future)) => run.complete_unconfirmed(panic, future),
+                        }
+                        *lock(&saved_snapshot) = Some(run.core.snapshot());
+                    },
+                    move || {
+                        let snapshot = lock(&snapshot).take().unwrap_or_else(|| core.snapshot());
+                        publish_attempt(&observation, snapshot);
+                    },
+                );
             } else {
                 super::direct_recovery_driver::drive_direct(run, Arc::clone(&self.observation)).await;
             }

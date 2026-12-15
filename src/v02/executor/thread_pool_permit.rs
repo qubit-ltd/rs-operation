@@ -21,7 +21,8 @@ pub(crate) struct ThreadPoolPermit {
 }
 
 impl ThreadPoolPermit {
-    /// Returns an unused reservation without notifying the external capacity observer.
+    /// Returns an unused reservation without notifying the external capacity
+    /// observer.
     pub(in crate::v02::executor) fn cancel_without_notify(mut self) {
         self.active = false;
         let mut state = lock(&self.inner.state);

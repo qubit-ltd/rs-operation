@@ -73,25 +73,30 @@ impl<'a> CompletionGuard<'a> {
                 .active
                 .iter()
                 .position(|active| std::ptr::eq(active.as_ref(), self.task));
-            active_index.map(|index| {
+            let removed_active = active_index.map(|index| {
                 let removed = state.active.swap_remove(index);
                 state.ready.retain(|queued| !std::ptr::eq(queued.as_ref(), self.task));
                 state.tasks -= 1;
                 removed
-            })
+            });
+            state.ready.retain(|queued| !std::ptr::eq(queued.as_ref(), self.task));
+            removed_active
         };
         let removed_active = removed.is_some();
         drop(removed);
         if removed_active {
             self.inner.ready_available.notify_all();
-            if std::thread::panicking() {
-                let callback = catch_unwind(AssertUnwindSafe(|| {
-                    notify_capacity(&self.inner.capacity_callback);
-                }));
-                drop(callback);
-            } else {
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| {
                 notify_capacity(&self.inner.capacity_callback);
+            })) {
+                dispose_panic_payload(payload);
             }
+        }
+        let callback = lock(&self.task.on_complete).take();
+        if let Some(callback) = callback
+            && let Err(payload) = catch_unwind(AssertUnwindSafe(callback))
+        {
+            dispose_panic_payload(payload);
         }
     }
 }
