@@ -1459,9 +1459,7 @@ mod lifecycle_tests {
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
 
     use super::ScopeCore;
     use super::ScopeCoreInit;
@@ -1502,11 +1500,11 @@ mod lifecycle_tests {
         }
     }
 
-    struct EndProbe(Arc<AtomicUsize>);
+    struct EndProbe(Arc<Atomic<usize>>);
 
     impl ScopeResourceOwner for EndProbe {
         fn end(&self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -1549,7 +1547,7 @@ mod lifecycle_tests {
 
     #[test]
     fn test_scope_end_dispatches_resources_while_child_settlement_is_pending() {
-        let ended = Arc::new(AtomicUsize::new(0));
+        let ended = Arc::new(Atomic::<usize>::new(0));
         let counter = Arc::clone(&ended);
         let saved = Arc::new(Mutex::new(None::<Arc<ScopeCore>>));
         let saved_in_body = Arc::clone(&saved);
@@ -1564,7 +1562,7 @@ mod lifecycle_tests {
             .unwrap();
 
         let core = saved.lock().unwrap().take().unwrap();
-        assert_eq!(ended.load(Ordering::SeqCst), 1);
+        assert_eq!(ended.load_seq_cst(), 1);
         assert!(!core.children_settled());
     }
 
@@ -1670,20 +1668,19 @@ mod lifecycle_tests {
                 .is_ok()
         );
 
-        let permit_available_at_settlement = Arc::new(AtomicBool::new(false));
+        let permit_available_at_settlement = Arc::new(Atomic::<bool>::new(false));
         let observed = Arc::clone(&permit_available_at_settlement);
         let settlement_core = Arc::clone(&core);
         core.on_settlement_ready(move || {
-            observed.store(
+            observed.store_seq_cst(
                 settlement_core.capacity().resource_scope_permits().is_ok(),
-                Ordering::SeqCst,
             );
         });
         core.end();
         resources.end();
 
         assert!(
-            permit_available_at_settlement.load(Ordering::SeqCst),
+            permit_available_at_settlement.load_seq_cst(),
             "parent settlement must not publish before its resource-scope permit is returned"
         );
     }

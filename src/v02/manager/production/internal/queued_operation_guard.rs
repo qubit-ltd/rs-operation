@@ -7,8 +7,7 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use super::super::CapacityPermit;
 
@@ -16,7 +15,7 @@ use super::super::CapacityPermit;
 /// dropped.
 pub(super) struct QueuedOperationGuard {
     /// Shared queue count decremented when execution starts or is abandoned.
-    queued: Arc<AtomicUsize>,
+    queued: Arc<Atomic<usize>>,
     /// Prevents double decrement when a started job is later dropped.
     started: bool,
     /// Queue slot held until the executor begins the job.
@@ -30,7 +29,7 @@ impl QueuedOperationGuard {
     ///
     /// - `queued`: Shared count of jobs still waiting to start.
     /// - `queue_permit`: Capacity reserved for this queued job.
-    pub(super) fn new(queued: Arc<AtomicUsize>, queue_permit: CapacityPermit) -> Self {
+    pub(super) fn new(queued: Arc<Atomic<usize>>, queue_permit: CapacityPermit) -> Self {
         Self {
             queued,
             started: false,
@@ -45,7 +44,7 @@ impl QueuedOperationGuard {
     pub(super) fn start(&mut self) {
         if !self.started {
             self.started = true;
-            self.queued.fetch_sub(1, Ordering::AcqRel);
+            self.queued.fetch_sub(1);
             drop(self.queue_permit.take());
         }
     }
@@ -59,7 +58,7 @@ impl Drop for QueuedOperationGuard {
     /// - `self`: Guard being dropped with the job's started state.
     fn drop(&mut self) {
         if !self.started {
-            self.queued.fetch_sub(1, Ordering::AcqRel);
+            self.queued.fetch_sub(1);
         }
     }
 }

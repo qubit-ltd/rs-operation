@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use qubit_atomic::Atomic;
 
 use super::ExternalExecutionContext;
 use super::ExternalOutcomePublisher;
@@ -37,5 +37,5 @@ pub struct ExternalSubmissionState<T, E> {
     /// Optional one-shot publisher for a typed external outcome.
     pub(super) early_publisher: Option<ExternalOutcomePublisher<T, E>>,
     /// Optional gate controlling whether the external body may activate.
-    pub(super) activation_permitted: Option<Arc<AtomicBool>>,
+    pub(super) activation_permitted: Option<Arc<Atomic<bool>>>,
 }

@@ -9,7 +9,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
@@ -85,7 +84,7 @@ impl AdmissionRequest {
         Ok(Self {
             pools,
             coordinator,
-            waiter_id: NEXT_WAITER_ID.fetch_add(1, Ordering::Relaxed),
+            waiter_id: NEXT_WAITER_ID.relaxed().fetch_add(1),
             waiter_permit,
             registered: false,
         })

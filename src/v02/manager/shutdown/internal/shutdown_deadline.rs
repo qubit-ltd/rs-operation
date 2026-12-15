@@ -106,8 +106,7 @@ mod tests {
     use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -122,8 +121,8 @@ mod tests {
 
     struct TestClock {
         now: Mutex<MonotonicTime>,
-        registrations: AtomicUsize,
-        cancellations: Arc<AtomicUsize>,
+        registrations: Atomic<usize>,
+        cancellations: Arc<Atomic<usize>>,
         advance_on_register: bool,
     }
 
@@ -133,7 +132,7 @@ mod tests {
         }
 
         fn register_deadline(&self, at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
-            self.registrations.fetch_add(1, Ordering::SeqCst);
+            self.registrations.seq_cst().fetch_add(1);
             if self.advance_on_register {
                 *self.now.lock().unwrap() = at;
             }
@@ -141,27 +140,27 @@ mod tests {
         }
     }
 
-    struct TestRegistration(Arc<AtomicUsize>);
+    struct TestRegistration(Arc<Atomic<usize>>);
 
     impl TimerRegistration for TestRegistration {
         fn cancel(self: Box<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
-    struct TestWaker(Arc<AtomicUsize>);
+    struct TestWaker(Arc<Atomic<usize>>);
 
     impl Wake for TestWaker {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     fn clock(now: MonotonicTime, advance_on_register: bool) -> Arc<TestClock> {
         Arc::new(TestClock {
             now: Mutex::new(now),
-            registrations: AtomicUsize::new(0),
-            cancellations: Arc::new(AtomicUsize::new(0)),
+            registrations: Atomic::<usize>::new(0),
+            cancellations: Arc::new(Atomic::<usize>::new(0)),
             advance_on_register,
         })
     }
@@ -175,7 +174,7 @@ mod tests {
     fn test_deadline_cancels_each_timer_registration_on_drop() {
         let domain = ClockDomainId::new_unique();
         let clock = clock(MonotonicTime::new(domain, 1), false);
-        let waker = Waker::from(Arc::new(TestWaker(Arc::new(AtomicUsize::new(0)))));
+        let waker = Waker::from(Arc::new(TestWaker(Arc::new(Atomic::<usize>::new(0)))));
         let mut future = Box::pin(ShutdownDeadline::new(
             clock.clone(),
             Deadline::at(MonotonicTime::new(domain, 5)),
@@ -183,19 +182,19 @@ mod tests {
 
         assert!(poll(future.as_mut(), &waker).is_pending());
         assert!(poll(future.as_mut(), &waker).is_pending());
-        let registrations = clock.registrations.load(Ordering::SeqCst);
+        let registrations = clock.registrations.load_seq_cst();
         assert!(registrations >= 1);
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), registrations - 1);
+        assert_eq!(clock.cancellations.load_seq_cst(), registrations - 1);
         drop(future);
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), registrations);
+        assert_eq!(clock.cancellations.load_seq_cst(), registrations);
     }
 
     #[test]
     fn test_deadline_replaces_registration_for_new_waker() {
         let domain = ClockDomainId::new_unique();
         let clock = clock(MonotonicTime::new(domain, 1), false);
-        let first = Waker::from(Arc::new(TestWaker(Arc::new(AtomicUsize::new(0)))));
-        let second = Waker::from(Arc::new(TestWaker(Arc::new(AtomicUsize::new(0)))));
+        let first = Waker::from(Arc::new(TestWaker(Arc::new(Atomic::<usize>::new(0)))));
+        let second = Waker::from(Arc::new(TestWaker(Arc::new(Atomic::<usize>::new(0)))));
         let mut future = Box::pin(ShutdownDeadline::new(
             clock.clone(),
             Deadline::at(MonotonicTime::new(domain, 5)),
@@ -203,39 +202,39 @@ mod tests {
 
         assert!(poll(future.as_mut(), &first).is_pending());
         assert!(poll(future.as_mut(), &second).is_pending());
-        assert_eq!(clock.registrations.load(Ordering::SeqCst), 2);
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), 1);
+        assert_eq!(clock.registrations.load_seq_cst(), 2);
+        assert_eq!(clock.cancellations.load_seq_cst(), 1);
         drop(future);
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), 2);
+        assert_eq!(clock.cancellations.load_seq_cst(), 2);
     }
 
     #[test]
     fn test_deadline_completes_and_cancels_registration_when_time_advances() {
         let domain = ClockDomainId::new_unique();
         let clock = clock(MonotonicTime::new(domain, 1), true);
-        let waker = Waker::from(Arc::new(TestWaker(Arc::new(AtomicUsize::new(0)))));
+        let waker = Waker::from(Arc::new(TestWaker(Arc::new(Atomic::<usize>::new(0)))));
         let mut future = Box::pin(ShutdownDeadline::new(
             clock.clone(),
             Deadline::at(MonotonicTime::new(domain, 5)),
         ));
 
         assert!(poll(future.as_mut(), &waker).is_ready());
-        assert_eq!(clock.registrations.load(Ordering::SeqCst), 1);
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), 1);
+        assert_eq!(clock.registrations.load_seq_cst(), 1);
+        assert_eq!(clock.cancellations.load_seq_cst(), 1);
     }
 
     #[test]
     fn test_deadline_completes_immediately_for_elapsed_or_other_domain() {
         let domain = ClockDomainId::new_unique();
         let other_domain = ClockDomainId::new_unique();
-        let waker = Waker::from(Arc::new(TestWaker(Arc::new(AtomicUsize::new(0)))));
+        let waker = Waker::from(Arc::new(TestWaker(Arc::new(Atomic::<usize>::new(0)))));
         let elapsed_clock = clock(MonotonicTime::new(domain, 5), false);
         let mut elapsed = Box::pin(ShutdownDeadline::new(
             elapsed_clock.clone(),
             Deadline::at(MonotonicTime::new(domain, 5)),
         ));
         assert!(poll(elapsed.as_mut(), &waker).is_ready());
-        assert_eq!(elapsed_clock.registrations.load(Ordering::SeqCst), 0);
+        assert_eq!(elapsed_clock.registrations.load_seq_cst(), 0);
 
         let mismatched_clock = clock(MonotonicTime::new(other_domain, 1), false);
         let mut mismatched = Box::pin(ShutdownDeadline::new(
@@ -243,6 +242,6 @@ mod tests {
             Deadline::at(MonotonicTime::new(domain, 5)),
         ));
         assert!(poll(mismatched.as_mut(), &waker).is_ready());
-        assert_eq!(mismatched_clock.registrations.load(Ordering::SeqCst), 0);
+        assert_eq!(mismatched_clock.registrations.load_seq_cst(), 0);
     }
 }

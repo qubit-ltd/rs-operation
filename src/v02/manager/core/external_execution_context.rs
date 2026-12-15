@@ -10,8 +10,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use super::ExecutionFrameGuard;
 use super::ExecutionPhase;
@@ -31,7 +30,7 @@ pub struct ExternalExecutionContext {
     /// Execution frame retained until the external body finishes.
     frame: Mutex<Option<ExecutionFrameGuard>>,
     /// Ensures finalization effects run only once.
-    finalized: AtomicBool,
+    finalized: Atomic<bool>,
 }
 
 impl ExternalExecutionContext {
@@ -54,13 +53,13 @@ impl ExternalExecutionContext {
             lease,
             scope,
             frame: Mutex::new(frame),
-            finalized: AtomicBool::new(false),
+            finalized: Atomic::<bool>::new(false),
         }
     }
 
     /// Marks external execution finished and releases its retained resources.
     pub(super) fn finish(&self) {
-        if self.finalized.swap(true, Ordering::AcqRel) {
+        if self.finalized.swap(true) {
             return;
         }
         self.operation.set_execution(ExecutionPhase::Finished);

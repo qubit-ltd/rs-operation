@@ -10,10 +10,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicU8;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 use std::thread::JoinHandle;
 
 use super::super::lock;
@@ -67,11 +64,11 @@ pub(in crate::v02::manager::production) struct ProductionSubmissionPort {
     /// Cleanup worker handles joined during shutdown.
     cleanup_workers: Mutex<Vec<JoinHandle<()>>>,
     /// Ensures shutdown joins executors at most once.
-    shutdown_finished: AtomicBool,
+    shutdown_finished: Atomic<bool>,
     /// Encoded manager phase observed by the executor assembly.
-    phase: AtomicU8,
+    phase: Atomic<u8>,
     /// Number of submitted jobs not yet started by a worker.
-    queued_operations: Arc<AtomicUsize>,
+    queued_operations: Arc<Atomic<usize>>,
 }
 
 impl ProductionSubmissionPort {
@@ -167,9 +164,9 @@ impl ProductionSubmissionPort {
             cleanup,
             cleanup_pump,
             cleanup_workers: Mutex::new(cleanup_workers),
-            shutdown_finished: AtomicBool::new(false),
-            phase: AtomicU8::new(0),
-            queued_operations: Arc::new(AtomicUsize::new(0)),
+            shutdown_finished: Atomic::<bool>::new(false),
+            phase: Atomic::<u8>::new(0),
+            queued_operations: Arc::new(Atomic::<usize>::new(0)),
         })
     }
 
@@ -404,7 +401,7 @@ impl SubmissionPort for ProductionSubmissionPort {
     /// - `self`: Port whose shared manager phase changed.
     /// - `phase`: The new shared manager phase.
     fn phase_changed(&self, phase: ManagerPhase) {
-        self.phase.store(phase as u8, Ordering::Release);
+        self.phase.store(phase as u8);
         self.capacities.notify_waiters();
     }
 
@@ -415,7 +412,7 @@ impl SubmissionPort for ProductionSubmissionPort {
     ///
     /// - `self`: Port whose executors and worker threads are shut down.
     fn finish_shutdown(&self) {
-        if self.shutdown_finished.swap(true, Ordering::AcqRel) {
+        if self.shutdown_finished.swap(true) {
             return;
         }
         let _ = self.sync.shutdown().wait();
@@ -441,7 +438,7 @@ impl SubmissionPort for ProductionSubmissionPort {
     /// The number of admitted jobs that have not started.
     #[inline]
     fn queued_operation_count(&self) -> usize {
-        self.queued_operations.load(Ordering::Acquire)
+        self.queued_operations.load()
     }
 
     /// Creates a manager-lifetime resource scope with its own cleanup

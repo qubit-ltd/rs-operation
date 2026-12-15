@@ -41,8 +41,7 @@ mod tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -57,15 +56,15 @@ mod tests {
     use crate::v02::report::ManagerLimits;
     use crate::v02::report::ScopeLimits;
 
-    struct WakeCount(AtomicUsize);
+    struct WakeCount(Atomic<usize>);
 
     impl Wake for WakeCount {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -212,12 +211,12 @@ mod tests {
         let pool = CapacityPool::new("one", 1);
         let held = pool.try_acquire().expect("hold the only slot");
         let mut waiting = AdmissionRequest::new(vec![pool.clone()], None).expect("waiter registration has capacity");
-        let wakes = Arc::new(WakeCount(AtomicUsize::new(0)));
+        let wakes = Arc::new(WakeCount(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wakes));
 
         assert!(poll(&mut waiting, &waker).is_pending());
         drop(held);
-        assert!(wakes.0.load(Ordering::SeqCst) > 0);
+        assert!(wakes.0.load_seq_cst() > 0);
         assert!(matches!(poll(&mut waiting, &waker), Poll::Ready(Ok(_))));
     }
 
@@ -229,7 +228,7 @@ mod tests {
         let held_second = second.try_acquire().expect("hold second pool");
         let mut waiting = AdmissionRequest::new(vec![first.clone(), second.clone()], Some(waiters.clone()))
             .expect("waiter slot is available");
-        let waker = Waker::from(Arc::new(WakeCount(AtomicUsize::new(0))));
+        let waker = Waker::from(Arc::new(WakeCount(Atomic::<usize>::new(0))));
 
         assert!(poll(&mut waiting, &waker).is_pending());
         assert_eq!(first.available(), 1);
