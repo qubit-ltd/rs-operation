@@ -100,12 +100,11 @@ impl Notify {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::panic;
     use std::panic::AssertUnwindSafe;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -130,25 +129,28 @@ mod tests {
         }
     }
 
-    struct CountWake(Arc<AtomicUsize>);
+    struct CountWake(Arc<Atomic<usize>>);
 
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     fn register_waiter(notify: &Notify, waker: &Waker) -> Pin<Box<Notified>> {
         let mut notified = Box::pin(notify.notified());
         let mut context = Context::from_waker(waker);
-        assert!(matches!(notified.as_mut().poll(&mut context), Poll::Pending));
+        assert!(matches!(
+            notified.as_mut().poll(&mut context),
+            Poll::Pending
+        ));
         notified
     }
 
     #[test]
     fn test_panic_payload_drop_does_not_skip_later_waiters() {
         let notify = Notify::new();
-        let later_wakes = Arc::new(AtomicUsize::new(0));
+        let later_wakes = Arc::new(Atomic::<usize>::new(0));
         let first = Waker::from(Arc::new(PanickingWake));
         let later = Waker::from(Arc::new(CountWake(Arc::clone(&later_wakes))));
         let _first_waiter = register_waiter(&notify, &first);
@@ -156,7 +158,10 @@ mod tests {
 
         let result = panic::catch_unwind(AssertUnwindSafe(|| notify.notify_waiters()));
 
-        assert!(result.is_ok(), "panic payload disposal escaped notification");
-        assert_eq!(later_wakes.load(Ordering::SeqCst), 1);
+        assert!(
+            result.is_ok(),
+            "panic payload disposal escaped notification"
+        );
+        assert_eq!(later_wakes.load_seq_cst(), 1);
     }
 }

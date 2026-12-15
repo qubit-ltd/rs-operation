@@ -26,10 +26,9 @@ pub use stop_signal::StopSignal;
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Wake;
@@ -50,67 +49,67 @@ mod tests {
 
     struct ManualClock {
         domain: ClockDomainId,
-        ticks: AtomicUsize,
-        registration_wakes: AtomicUsize,
-        registration_cancels: Arc<AtomicUsize>,
+        ticks: Atomic<usize>,
+        registration_wakes: Atomic<usize>,
+        registration_cancels: Arc<Atomic<usize>>,
     }
 
     impl ManualClock {
         fn new(domain: ClockDomainId, ticks: usize) -> Arc<Self> {
             Arc::new(Self {
                 domain,
-                ticks: AtomicUsize::new(ticks),
-                registration_wakes: AtomicUsize::new(0),
-                registration_cancels: Arc::new(AtomicUsize::new(0)),
+                ticks: Atomic::<usize>::new(ticks),
+                registration_wakes: Atomic::<usize>::new(0),
+                registration_cancels: Arc::new(Atomic::<usize>::new(0)),
             })
         }
     }
 
-    struct Registration(Arc<AtomicUsize>);
+    struct Registration(Arc<Atomic<usize>>);
 
     impl TimerRegistration for Registration {
         fn cancel(self: Box<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     impl ClockSource for ManualClock {
         fn now(&self) -> MonotonicTime {
-            MonotonicTime::new(self.domain, self.ticks.load(Ordering::SeqCst) as u64)
+            MonotonicTime::new(self.domain, self.ticks.load_seq_cst() as u64)
         }
 
         fn register_deadline(&self, at: MonotonicTime, wake: Waker) -> Box<dyn TimerRegistration> {
-            self.registration_wakes.fetch_add(1, Ordering::SeqCst);
+            self.registration_wakes.seq_cst().fetch_add(1);
             // Advance between the caller's initial check and timer install.
-            self.ticks.store(at.ticks() as usize, Ordering::SeqCst);
+            self.ticks.store_seq_cst(at.ticks() as usize);
             wake.wake();
             Box::new(Registration(Arc::clone(&self.registration_cancels)))
         }
     }
 
-    struct CountWake(AtomicUsize);
+    struct CountWake(Atomic<usize>);
 
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     struct Policy {
-        calls: AtomicUsize,
+        calls: Atomic<usize>,
         reject: bool,
     }
 
     struct ReentrantWakerProbe {
         context: Arc<OperationContext>,
-        clone_lock_violations: AtomicUsize,
-        drop_lock_violations: AtomicUsize,
-        clone_callbacks: AtomicUsize,
-        other_callbacks: AtomicUsize,
+        clone_lock_violations: Atomic<usize>,
+        drop_lock_violations: Atomic<usize>,
+        clone_callbacks: Atomic<usize>,
+        other_callbacks: Atomic<usize>,
     }
 
     impl ReentrantWakerProbe {
@@ -120,14 +119,14 @@ mod tests {
             } else {
                 &self.other_callbacks
             };
-            callbacks.fetch_add(1, Ordering::SeqCst);
+            callbacks.seq_cst().fetch_add(1);
             if self.context.node.state.try_lock().is_err() {
                 let counter = if is_clone {
                     &self.clone_lock_violations
                 } else {
                     &self.drop_lock_violations
                 };
-                counter.fetch_add(1, Ordering::SeqCst);
+                counter.seq_cst().fetch_add(1);
             }
         }
     }
@@ -149,7 +148,9 @@ mod tests {
     }
 
     unsafe fn wake_reentrant_waker_by_ref(data: *const ()) {
-        let probe = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(data.cast::<ReentrantWakerProbe>()) });
+        let probe = std::mem::ManuallyDrop::new(unsafe {
+            Arc::from_raw(data.cast::<ReentrantWakerProbe>())
+        });
         probe.callback(false);
     }
 
@@ -167,7 +168,7 @@ mod tests {
 
     impl BudgetPolicy for Policy {
         fn check(&self) -> Result<(), BudgetError> {
-            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.calls.seq_cst().fetch_add(1);
             if self.reject {
                 Err(BudgetError {
                     summary: DiagnosticSummary::new("budget rejected"),
@@ -178,7 +179,11 @@ mod tests {
         }
     }
 
-    fn options(clock: Arc<dyn ClockSource>, domain: ClockDomainId, deadline: u64) -> ContextOptions {
+    fn options(
+        clock: Arc<dyn ClockSource>,
+        domain: ClockDomainId,
+        deadline: u64,
+    ) -> ContextOptions {
         ContextOptions {
             clock: Some(clock),
             deadline: Some(Deadline::at(MonotonicTime::new(domain, deadline))),
@@ -207,7 +212,7 @@ mod tests {
     #[test]
     fn test_cleanup_context_rejects_its_own_budget() {
         let policy = Arc::new(Policy {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             reject: true,
         });
         let cleanup = OperationContext::new(ContextOptions::default())
@@ -219,8 +224,11 @@ mod tests {
             })
             .unwrap();
 
-        assert!(matches!(cleanup.check(), Err(ContextError::BudgetRejected(_))));
-        assert_eq!(policy.calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            cleanup.check(),
+            Err(ContextError::BudgetRejected(_))
+        ));
+        assert_eq!(policy.calls.load_seq_cst(), 1);
     }
 
     #[test]
@@ -271,10 +279,10 @@ mod tests {
         let context = Arc::new(OperationContext::new(ContextOptions::default()).unwrap());
         let probe = Arc::new(ReentrantWakerProbe {
             context: Arc::clone(&context),
-            clone_lock_violations: AtomicUsize::new(0),
-            drop_lock_violations: AtomicUsize::new(0),
-            clone_callbacks: AtomicUsize::new(0),
-            other_callbacks: AtomicUsize::new(0),
+            clone_lock_violations: Atomic::<usize>::new(0),
+            drop_lock_violations: Atomic::<usize>::new(0),
+            clone_callbacks: Atomic::<usize>::new(0),
+            other_callbacks: Atomic::<usize>::new(0),
         });
         let waker = reentrant_waker(Arc::clone(&probe));
         let mut task = std::task::Context::from_waker(&waker);
@@ -282,7 +290,10 @@ mod tests {
         use std::future::Future;
         use std::task::Poll;
 
-        assert!(matches!(Pin::as_mut(&mut signal).poll(&mut task), Poll::Pending));
+        assert!(matches!(
+            Pin::as_mut(&mut signal).poll(&mut task),
+            Poll::Pending
+        ));
         waker.wake_by_ref();
         #[allow(clippy::waker_clone_wake)]
         {
@@ -291,10 +302,10 @@ mod tests {
         }
         drop(signal);
         drop(waker);
-        assert!(probe.clone_callbacks.load(Ordering::SeqCst) >= 1);
-        assert!(probe.other_callbacks.load(Ordering::SeqCst) >= 1);
-        assert_eq!(probe.clone_lock_violations.load(Ordering::SeqCst), 0);
-        assert_eq!(probe.drop_lock_violations.load(Ordering::SeqCst), 0);
+        assert!(probe.clone_callbacks.load_seq_cst() >= 1);
+        assert!(probe.other_callbacks.load_seq_cst() >= 1);
+        assert_eq!(probe.clone_lock_violations.load_seq_cst(), 0);
+        assert_eq!(probe.drop_lock_violations.load_seq_cst(), 0);
     }
 
     #[test]
@@ -302,18 +313,21 @@ mod tests {
         let domain = ClockDomainId::new_unique();
         let clock = ManualClock::new(domain, 0);
         let context = OperationContext::new(options(clock.clone(), domain, 4)).unwrap();
-        let wake = Arc::new(CountWake(AtomicUsize::new(0)));
+        let wake = Arc::new(CountWake(Atomic::<usize>::new(0)));
 
         let mut signal = Box::pin(context.deadline_signal().unwrap());
         let waker = Waker::from(wake.clone());
         let mut task = std::task::Context::from_waker(&waker);
         use std::future::Future;
         use std::task::Poll;
-        assert!(matches!(Pin::as_mut(&mut signal).poll(&mut task), Poll::Ready(())));
+        assert!(matches!(
+            Pin::as_mut(&mut signal).poll(&mut task),
+            Poll::Ready(())
+        ));
 
-        assert_eq!(wake.0.load(Ordering::SeqCst), 1);
-        assert_eq!(clock.registration_wakes.load(Ordering::SeqCst), 1);
-        assert_eq!(clock.registration_cancels.load(Ordering::SeqCst), 1);
+        assert_eq!(wake.0.load_seq_cst(), 1);
+        assert_eq!(clock.registration_wakes.load_seq_cst(), 1);
+        assert_eq!(clock.registration_cancels.load_seq_cst(), 1);
         assert_eq!(context.stop_reason(), Some(StopReason::Timeout));
     }
 
@@ -324,59 +338,73 @@ mod tests {
 
         struct PendingClock {
             domain: ClockDomainId,
-            ticks: AtomicUsize,
-            registrations: AtomicUsize,
-            cancellations: Arc<AtomicUsize>,
+            ticks: Atomic<usize>,
+            registrations: Atomic<usize>,
+            cancellations: Arc<Atomic<usize>>,
         }
         impl ClockSource for PendingClock {
             fn now(&self) -> MonotonicTime {
-                MonotonicTime::new(self.domain, self.ticks.load(Ordering::SeqCst) as u64)
+                MonotonicTime::new(self.domain, self.ticks.load_seq_cst() as u64)
             }
-            fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
-                self.registrations.fetch_add(1, Ordering::SeqCst);
+            fn register_deadline(
+                &self,
+                _at: MonotonicTime,
+                _wake: Waker,
+            ) -> Box<dyn TimerRegistration> {
+                self.registrations.seq_cst().fetch_add(1);
                 Box::new(Registration(Arc::clone(&self.cancellations)))
             }
         }
         let domain = ClockDomainId::new_unique();
         let clock = Arc::new(PendingClock {
             domain,
-            ticks: AtomicUsize::new(0),
-            registrations: AtomicUsize::new(0),
-            cancellations: Arc::new(AtomicUsize::new(0)),
+            ticks: Atomic::<usize>::new(0),
+            registrations: Atomic::<usize>::new(0),
+            cancellations: Arc::new(Atomic::<usize>::new(0)),
         });
         let context = OperationContext::new(options(clock.clone(), domain, 10)).unwrap();
         let mut signal = Box::pin(context.deadline_signal().unwrap());
-        let first = Waker::from(Arc::new(CountWake(AtomicUsize::new(0))));
-        let second = Waker::from(Arc::new(CountWake(AtomicUsize::new(0))));
+        let first = Waker::from(Arc::new(CountWake(Atomic::<usize>::new(0))));
+        let second = Waker::from(Arc::new(CountWake(Atomic::<usize>::new(0))));
         assert!(matches!(
-            signal.as_mut().poll(&mut std::task::Context::from_waker(&first)),
+            signal
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&first)),
             Poll::Pending
         ));
         assert!(matches!(
-            signal.as_mut().poll(&mut std::task::Context::from_waker(&first)),
+            signal
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&first)),
             Poll::Pending
         ));
         // `will_wake` may return false even for the same task.
-        let registrations = clock.registrations.load(Ordering::SeqCst);
+        let registrations = clock.registrations.load_seq_cst();
         assert!((1..=2).contains(&registrations));
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), registrations - 1);
+        assert_eq!(clock.cancellations.load_seq_cst(), registrations - 1);
         assert!(matches!(
-            signal.as_mut().poll(&mut std::task::Context::from_waker(&second)),
+            signal
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&second)),
             Poll::Pending
         ));
-        assert_eq!(clock.registrations.load(Ordering::SeqCst), registrations + 1);
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), registrations);
-        clock.ticks.store(10, Ordering::SeqCst);
+        assert_eq!(clock.registrations.load_seq_cst(), registrations + 1);
+        assert_eq!(clock.cancellations.load_seq_cst(), registrations);
+        clock.ticks.store_seq_cst(10);
         assert!(matches!(
-            signal.as_mut().poll(&mut std::task::Context::from_waker(&second)),
+            signal
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&second)),
             Poll::Ready(())
         ));
         assert!(matches!(
-            signal.as_mut().poll(&mut std::task::Context::from_waker(&second)),
+            signal
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&second)),
             Poll::Ready(())
         ));
         assert_eq!(context.stop_reason(), Some(StopReason::Timeout));
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), registrations + 1);
+        assert_eq!(clock.cancellations.load_seq_cst(), registrations + 1);
 
         let mut pending = Box::pin(
             OperationContext::new(options(clock.clone(), domain, 20))
@@ -385,11 +413,13 @@ mod tests {
                 .unwrap(),
         );
         assert!(matches!(
-            pending.as_mut().poll(&mut std::task::Context::from_waker(&first)),
+            pending
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(&first)),
             Poll::Pending
         ));
         drop(pending);
-        assert_eq!(clock.cancellations.load(Ordering::SeqCst), registrations + 2);
+        assert_eq!(clock.cancellations.load_seq_cst(), registrations + 2);
     }
 
     #[test]
@@ -420,11 +450,11 @@ mod tests {
     #[test]
     fn test_parent_and_child_policies_are_both_checked() {
         let parent_policy = Arc::new(Policy {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             reject: true,
         });
         let child_policy = Arc::new(Policy {
-            calls: AtomicUsize::new(0),
+            calls: Atomic::<usize>::new(0),
             reject: false,
         });
         let root = OperationContext::new(ContextOptions {
@@ -441,9 +471,12 @@ mod tests {
             })
             .unwrap();
 
-        assert!(matches!(child.check(), Err(ContextError::BudgetRejected(_))));
-        assert_eq!(parent_policy.calls.load(Ordering::SeqCst), 1);
-        assert_eq!(child_policy.calls.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            child.check(),
+            Err(ContextError::BudgetRejected(_))
+        ));
+        assert_eq!(parent_policy.calls.load_seq_cst(), 1);
+        assert_eq!(child_policy.calls.load_seq_cst(), 1);
     }
 
     #[test]

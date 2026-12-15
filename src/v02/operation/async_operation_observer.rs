@@ -110,7 +110,10 @@ impl AsyncOperationObserver {
     ///
     /// Returns `ClockUnavailable` if the operation has no clock, or
     /// `ClockDomainMismatch` if the deadline uses another clock domain.
-    pub async fn wait_settlement_until(&self, deadline: Deadline) -> Result<SettlementWait, ObservationError> {
+    pub async fn wait_settlement_until(
+        &self,
+        deadline: Deadline,
+    ) -> Result<SettlementWait, ObservationError> {
         self.core.wait_settlement_until(deadline).await
     }
 
@@ -130,12 +133,11 @@ impl AsyncOperationObserver {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::RawWaker;
@@ -164,7 +166,11 @@ mod tests {
             self.0
         }
 
-        fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
+        fn register_deadline(
+            &self,
+            _at: MonotonicTime,
+            _wake: Waker,
+        ) -> Box<dyn TimerRegistration> {
             Box::new(NoopTimer)
         }
     }
@@ -265,15 +271,15 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct CountWake(AtomicUsize);
+    struct CountWake(Atomic<usize>);
 
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -384,7 +390,10 @@ mod tests {
             Poll::Ready(Ok(SettlementWait::Pending(snapshot))) if snapshot.operation_id == observed_id
         ));
 
-        observed.core.publish_settlement(report(observed_id)).unwrap();
+        observed
+            .core
+            .publish_settlement(report(observed_id))
+            .unwrap();
         let mut ready = Box::pin(observed.wait_settlement_until(Deadline::at(now)));
         assert!(matches!(
             poll_once(ready.as_mut()),
@@ -409,9 +418,15 @@ mod tests {
         let mut context_b = Context::from_waker(&waker_b);
 
         let same_waker = stable_noop_waker();
-        assert!(matches!(poll_once_with(wait.as_mut(), &same_waker), Poll::Pending));
+        assert!(matches!(
+            poll_once_with(wait.as_mut(), &same_waker),
+            Poll::Pending
+        ));
         assert_eq!(clock.counts(), (1, 0));
-        assert!(matches!(poll_once_with(wait.as_mut(), &same_waker), Poll::Pending));
+        assert!(matches!(
+            poll_once_with(wait.as_mut(), &same_waker),
+            Poll::Pending
+        ));
         assert_eq!(
             clock.counts(),
             (1, 0),
@@ -427,16 +442,20 @@ mod tests {
         );
 
         clock.advance_to(deadline);
-        assert_eq!(wake_a.0.load(Ordering::SeqCst), 0);
+        assert_eq!(wake_a.0.load_seq_cst(), 0);
         assert_eq!(
-            wake_b.0.load(Ordering::SeqCst),
+            wake_b.0.load_seq_cst(),
             1,
             "deadline must wake the latest task waker"
         );
         assert!(
             matches!(wait.as_mut().poll(&mut context_b), Poll::Ready(Ok(SettlementWait::Pending(snapshot))) if snapshot.operation_id == id)
         );
-        assert_eq!(clock.counts(), (3, 3), "expiry completion must cancel the active timer");
+        assert_eq!(
+            clock.counts(),
+            (3, 3),
+            "expiry completion must cancel the active timer"
+        );
     }
 
     #[test]
@@ -448,7 +467,10 @@ mod tests {
         let (observer, id) = make_observer(Some(clock.clone()));
         let mut wait = Box::pin(observer.wait_settlement_until(Deadline::at(deadline)));
         let waker = Waker::noop();
-        assert!(matches!(poll_once_with(wait.as_mut(), waker), Poll::Pending));
+        assert!(matches!(
+            poll_once_with(wait.as_mut(), waker),
+            Poll::Pending
+        ));
         observer.core.publish_settlement(report(id)).unwrap();
         assert!(matches!(
             poll_once_with(wait.as_mut(), waker),
@@ -459,14 +481,24 @@ mod tests {
         let drop_clock = Arc::new(AdvancingClock::new(start));
         let (drop_observer, _) = make_observer(Some(drop_clock.clone()));
         let mut dropped = Box::pin(drop_observer.wait_settlement_until(Deadline::at(deadline)));
-        assert!(matches!(poll_once_with(dropped.as_mut(), waker), Poll::Pending));
+        assert!(matches!(
+            poll_once_with(dropped.as_mut(), waker),
+            Poll::Pending
+        ));
         drop(dropped);
-        assert_eq!(drop_clock.counts(), (1, 1), "dropping the future must cancel its timer");
+        assert_eq!(
+            drop_clock.counts(),
+            (1, 1),
+            "dropping the future must cancel its timer"
+        );
 
         let wrong_clock = Arc::new(AdvancingClock::new(start));
         let (wrong_observer, _) = make_observer(Some(wrong_clock.clone()));
         let mut wrong_wait = Box::pin(wrong_observer.wait_settlement_until(Deadline::at(deadline)));
-        assert!(matches!(poll_once_with(wrong_wait.as_mut(), waker), Poll::Pending));
+        assert!(matches!(
+            poll_once_with(wrong_wait.as_mut(), waker),
+            Poll::Pending
+        ));
         wrong_clock.advance_to(MonotonicTime::new(ClockDomainId::new_unique(), 6));
         assert!(matches!(
             poll_once_with(wrong_wait.as_mut(), waker),

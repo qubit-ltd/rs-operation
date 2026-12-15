@@ -6,11 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 /// Supplies process-local identities for opaque report entities.
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_ID: Atomic<u64> = Atomic::<u64>::const_new(1);
 
 /// Allocates the next process-local opaque identity using an atomic counter.
 ///
@@ -18,5 +17,5 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 /// synchronization or a happens-before relationship on the operations using
 /// those identities.
 pub(in crate::v02::report) fn next_id() -> u128 {
-    u128::from(NEXT_ID.fetch_add(1, Ordering::Relaxed))
+    u128::from(NEXT_ID.relaxed().fetch_add(1))
 }

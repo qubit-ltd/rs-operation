@@ -8,9 +8,9 @@
 
 //! Shared notification state used by asynchronous and blocking observers.
 
+use qubit_atomic::Atomic;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU64;
 
 use super::WaitState;
 
@@ -26,5 +26,5 @@ pub(in crate::v02::internal::notify) struct Inner {
     /// Wakes blocking observers after a generation change.
     pub(in crate::v02::internal::notify) changed: Condvar,
     /// Monotonic source for identifying async waiter registrations.
-    pub(in crate::v02::internal::notify) next_waiter: AtomicU64,
+    pub(in crate::v02::internal::notify) next_waiter: Atomic<u64>,
 }

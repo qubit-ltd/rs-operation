@@ -9,7 +9,6 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Weak;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
@@ -45,7 +44,7 @@ impl Future for Notified {
         };
         let id = *self
             .waiter_id
-            .get_or_insert_with(|| inner.next_waiter.fetch_add(1, Ordering::Relaxed));
+            .get_or_insert_with(|| inner.next_waiter.relaxed().fetch_add(1));
         // Waker clone can invoke a user-defined RawWaker callback, so it must
         // not run while the waiter-list lock is held.
         let mut new_waker = Some(context.waker().clone());
@@ -53,11 +52,19 @@ impl Future for Notified {
         let changed = {
             let mut state = lock(&inner.state);
             if state.generation != self.generation {
-                if let Some(index) = state.waiters.iter().position(|(waiter_id, _)| *waiter_id == id) {
+                if let Some(index) = state
+                    .waiters
+                    .iter()
+                    .position(|(waiter_id, _)| *waiter_id == id)
+                {
                     removed_waker = Some(state.waiters.swap_remove(index).1);
                 }
                 true
-            } else if let Some((_, existing)) = state.waiters.iter_mut().find(|(waiter_id, _)| *waiter_id == id) {
+            } else if let Some((_, existing)) = state
+                .waiters
+                .iter_mut()
+                .find(|(waiter_id, _)| *waiter_id == id)
+            {
                 if !existing.will_wake(new_waker.as_ref().expect("new waker is present")) {
                     removed_waker = Some(std::mem::replace(
                         existing,

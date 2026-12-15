@@ -20,10 +20,9 @@ pub(crate) use state_cell::StateCell;
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::Weak;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
 
     use super::StateCell;
@@ -32,14 +31,14 @@ mod tests {
 
     struct LockCheckingDrop {
         cell: Weak<StateCell<LockCheckingDrop, ()>>,
-        dropped_outside_lock: Arc<AtomicBool>,
+        dropped_outside_lock: Arc<Atomic<bool>>,
     }
 
     impl Drop for LockCheckingDrop {
         fn drop(&mut self) {
             if let Some(cell) = self.cell.upgrade() {
                 self.dropped_outside_lock
-                    .store(cell.state.try_lock().is_ok(), Ordering::SeqCst);
+                    .store_seq_cst(cell.state.try_lock().is_ok());
             }
         }
     }
@@ -47,14 +46,14 @@ mod tests {
     #[test]
     fn test_discard_drops_ready_value_outside_state_lock() {
         let cell = Arc::new(StateCell::<LockCheckingDrop, ()>::new());
-        let dropped_outside_lock = Arc::new(AtomicBool::new(false));
+        let dropped_outside_lock = Arc::new(Atomic::<bool>::new(false));
         let value = LockCheckingDrop {
             cell: Arc::downgrade(&cell),
             dropped_outside_lock: Arc::clone(&dropped_outside_lock),
         };
         assert!(cell.publish(OperationOutcome::Succeeded(value)).is_ok());
         assert!(cell.discard_result());
-        assert!(dropped_outside_lock.load(Ordering::SeqCst));
+        assert!(dropped_outside_lock.load_seq_cst());
     }
 
     #[test]
@@ -66,7 +65,10 @@ mod tests {
         assert!(future.as_mut().poll(&mut context).is_pending());
         drop(future);
 
-        assert!(cell.publish(OperationOutcome::Succeeded(Box::new(91))).is_ok());
+        assert!(
+            cell.publish(OperationOutcome::Succeeded(Box::new(91)))
+                .is_ok()
+        );
         let outcome = cell
             .take_if_ready()
             .expect("cancelled observation must not take result")
@@ -99,6 +101,9 @@ mod tests {
             OperationOutcome::Succeeded(value) => assert_eq!(*value, 73),
             _ => panic!("expected successful outcome"),
         }
-        assert_eq!(cell.take_if_ready().unwrap_err(), OutcomeError::AlreadyTaken);
+        assert_eq!(
+            cell.take_if_ready().unwrap_err(),
+            OutcomeError::AlreadyTaken
+        );
     }
 }

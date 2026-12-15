@@ -6,10 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
-static NEXT_CLOCK_DOMAIN: AtomicU64 = AtomicU64::new(1);
+static NEXT_CLOCK_DOMAIN: Atomic<u64> = Atomic::<u64>::const_new(1);
 
 /// Opaque identity for one monotonic clock domain.
 ///
@@ -37,7 +36,7 @@ impl ClockDomainId {
     /// A fresh identity that can distinguish this clock from other domains.
     #[inline]
     pub fn new_unique() -> Self {
-        Self(u128::from(NEXT_CLOCK_DOMAIN.fetch_add(1, Ordering::Relaxed)))
+        Self(u128::from(NEXT_CLOCK_DOMAIN.relaxed().fetch_add(1)))
     }
 
     /// Returns the underlying numeric identity for internal comparison.

@@ -6,11 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
+use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicU8;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -46,7 +45,7 @@ pub(crate) struct OperationCore {
     /// Mutex-protected execution, stop, resource, and settlement facts.
     pub(in crate::v02::operation) facts: Mutex<CoreFacts>,
     /// Atomic outcome availability shared with read-only observers.
-    pub(in crate::v02::operation) availability: AtomicU8,
+    pub(in crate::v02::operation) availability: Atomic<u8>,
     /// Async notification source for operation state changes.
     pub(in crate::v02::operation) changed: Notify,
     /// Blocking notification source for settlement waiters.
@@ -98,7 +97,7 @@ impl OperationCore {
                 release_fault: None,
                 settlement_fault: None,
             }),
-            availability: AtomicU8::new(AVAILABILITY_PENDING),
+            availability: Atomic::<u8>::new(AVAILABILITY_PENDING),
             changed: Notify::new(),
             changed_blocking: Condvar::new(),
             clock,
@@ -187,7 +186,7 @@ impl OperationCore {
     /// The public availability state corresponding to the atomic marker.
     #[must_use = "the outcome availability should be inspected"]
     pub(in crate::v02::operation) fn outcome_availability(&self) -> OutcomeAvailability {
-        match self.availability.load(Ordering::Acquire) {
+        match self.availability.load() {
             AVAILABILITY_AVAILABLE => OutcomeAvailability::Available,
             AVAILABILITY_TAKEN => OutcomeAvailability::Taken,
             AVAILABILITY_DISCARDED => OutcomeAvailability::Discarded,
@@ -239,12 +238,9 @@ impl OperationCore {
     ///
     /// - `self`: The core whose outcome is published.
     pub(in crate::v02::operation) fn mark_available(&self) {
-        let _ = self.availability.compare_exchange(
-            AVAILABILITY_PENDING,
-            AVAILABILITY_AVAILABLE,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        let _ = self
+            .availability
+            .compare_exchange(AVAILABILITY_PENDING, AVAILABILITY_AVAILABLE);
         self.notify_change();
     }
 
@@ -254,7 +250,7 @@ impl OperationCore {
     ///
     /// - `self`: The core whose outcome was taken.
     pub(in crate::v02::operation) fn mark_taken(&self) {
-        self.availability.store(AVAILABILITY_TAKEN, Ordering::Release);
+        self.availability.store(AVAILABILITY_TAKEN);
         self.notify_change();
     }
 
@@ -264,7 +260,7 @@ impl OperationCore {
     ///
     /// - `self`: The core whose outcome was discarded.
     pub(in crate::v02::operation) fn mark_discarded(&self) {
-        self.availability.store(AVAILABILITY_DISCARDED, Ordering::Release);
+        self.availability.store(AVAILABILITY_DISCARDED);
         self.notify_change();
     }
 
@@ -374,7 +370,10 @@ impl OperationCore {
     /// # Returns
     ///
     /// A ready settlement report or a pending snapshot after timeout.
-    pub(in crate::v02::operation) fn wait_settlement_for(&self, timeout: Duration) -> SettlementWait {
+    pub(in crate::v02::operation) fn wait_settlement_for(
+        &self,
+        timeout: Duration,
+    ) -> SettlementWait {
         let until = Instant::now().checked_add(timeout);
         let mut facts = lock(&self.facts);
         loop {
@@ -446,7 +445,10 @@ impl OperationCore {
     /// # Returns
     ///
     /// A future resolving to settlement, a pending snapshot, or a clock error.
-    pub(in crate::v02::operation) fn wait_settlement_until(&self, deadline: Deadline) -> SettlementUntil<'_> {
+    pub(in crate::v02::operation) fn wait_settlement_until(
+        &self,
+        deadline: Deadline,
+    ) -> SettlementUntil<'_> {
         SettlementUntil {
             core: self,
             deadline,

@@ -8,10 +8,9 @@
 
 //! Process-wide allocator for opaque resource slot identities.
 
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
-static NEXT_RESOURCE_SLOT: AtomicU64 = AtomicU64::new(1);
+static NEXT_RESOURCE_SLOT: Atomic<u64> = Atomic::<u64>::const_new(1);
 
 /// Allocates a process-unique slot, returning `None` after the integer space is
 /// exhausted.
@@ -28,34 +27,32 @@ pub(crate) fn allocate() -> Option<u64> {
 /// # Returns
 ///
 /// The previous counter value, or `None` when incrementing would overflow.
-fn allocate_from(counter: &AtomicU64) -> Option<u64> {
-    counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
-        .ok()
+fn allocate_from(counter: &Atomic<u64>) -> Option<u64> {
+    counter.relaxed().try_fetch_inc().ok()
 }
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::Atomic;
     use std::collections::HashSet;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicU64;
     use std::thread;
 
     use super::allocate_from;
 
     #[test]
     fn test_allocation_exhaustion_does_not_wrap_or_recover() {
-        let counter = AtomicU64::new(u64::MAX - 1);
+        let counter = Atomic::<u64>::new(u64::MAX - 1);
         assert_eq!(allocate_from(&counter), Some(u64::MAX - 1));
         assert_eq!(allocate_from(&counter), None);
         assert_eq!(allocate_from(&counter), None);
-        assert_eq!(counter.load(std::sync::atomic::Ordering::Relaxed), u64::MAX);
+        assert_eq!(counter.load_relaxed(), u64::MAX);
     }
 
     #[test]
     fn test_concurrent_allocations_are_unique() {
-        let counter = Arc::new(AtomicU64::new(1));
+        let counter = Arc::new(Atomic::<u64>::new(1));
         let allocated = Arc::new(Mutex::new(Vec::new()));
         let workers = (0..8)
             .map(|_| {
