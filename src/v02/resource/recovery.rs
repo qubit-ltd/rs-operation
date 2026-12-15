@@ -617,6 +617,39 @@ mod tests {
     }
 
     #[test]
+    fn test_retry_after_store_shutdown_reports_executor_unavailable() {
+        let handle = super::RecoveryHandle::new(group());
+        let store = super::RecoveryStore::new(super::RecoveryStoreOptions::default()).unwrap();
+        handle.transfer_to(&store).unwrap();
+        // Shutdown closes executor admission before it can drain unresolved
+        // groups.
+        let _shutdown = store.request_shutdown();
+        store.executor.close_admission();
+        assert!(matches!(
+            handle.try_retry(),
+            Err(crate::v02::report::RetryError::ExecutorUnavailable)
+        ));
+        assert_eq!(handle.snapshot().phase, RecoveryPhase::Transferred);
+    }
+
+    #[test]
+    fn test_store_retry_failure_preserves_transferred_unconfirmed_phase() {
+        let manager = ManagerId::new_unique();
+        let resource_id = ResourceId::new(manager, 91, 1);
+        let group = Arc::new(RecoveryCore::new_unconfirmed(vec![resource_id], Arc::new(())));
+        let handle = super::RecoveryHandle::new(Arc::clone(&group));
+        assert_eq!(handle.snapshot().phase, RecoveryPhase::Unconfirmed);
+        let store = super::RecoveryStore::new(RecoveryStoreOptions::default()).unwrap();
+        handle.transfer_to(&store).unwrap();
+        store.executor.close_admission();
+        assert!(matches!(
+            handle.try_retry(),
+            Err(crate::v02::report::RetryError::ExecutorUnavailable)
+        ));
+        assert_eq!(handle.snapshot().phase, RecoveryPhase::Transferred);
+    }
+
+    #[test]
     fn test_async_recovery_attempt_waits_on_shared_retry() {
         let group = group();
         let attempt = group.try_retry().unwrap();
@@ -1210,6 +1243,173 @@ mod tests {
         assert_eq!(group.snapshot().phase, crate::v02::report::RecoveryPhase::Running);
         attempt.finish(Ok(()));
         assert_eq!(group.snapshot().phase, crate::v02::report::RecoveryPhase::Resolved);
+    }
+
+    #[test]
+    fn test_transfer_running_and_resolved_groups_returns_invalid_group() {
+        let resource_id = ResourceId::new(ManagerId::new_unique(), 92, 1);
+        let (started, started_rx) = std::sync::mpsc::channel();
+        let gate = Arc::new(Gate {
+            state: Mutex::new((false, None)),
+            started,
+        });
+        let running_core = Arc::new(RecoveryCore::new(
+            vec![resource_id],
+            Arc::new(()),
+            Arc::new(GateAction(Arc::clone(&gate))),
+        ));
+        let running = super::RecoveryHandle::new(Arc::clone(&running_core));
+        let attempt = running.try_retry().unwrap();
+        let observer = std::thread::spawn(move || attempt.wait().unwrap());
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let store = super::RecoveryStore::new(RecoveryStoreOptions::default()).unwrap();
+        assert_eq!(
+            running.transfer_to(&store),
+            Err(crate::v02::report::RecoveryTransferError::InvalidGroup)
+        );
+        gate.open();
+        observer.join().unwrap();
+        assert_eq!(
+            running.transfer_to(&store),
+            Err(crate::v02::report::RecoveryTransferError::InvalidGroup)
+        );
+        assert_eq!(running.snapshot().phase, RecoveryPhase::Resolved);
+        assert!(store.request_shutdown().wait_for(Duration::from_secs(2)).unwrap());
+    }
+
+    #[test]
+    fn test_bounded_store_retry_and_transfer_concurrency_stress() {
+        for round in 0..8 {
+            let store_a = super::RecoveryStore::with_capacity(16, 16).unwrap();
+            let store_b = super::RecoveryStore::with_capacity(16, 16).unwrap();
+            let mut handles = Vec::new();
+            for index in 0..8 {
+                let id = ResourceId::new(ManagerId::new_unique(), round * 8 + index, 1);
+                let handle =
+                    super::RecoveryHandle::new(Arc::new(RecoveryCore::new(vec![id], Arc::new(()), Arc::new(Noop))));
+                let barrier = Arc::new(std::sync::Barrier::new(5));
+                let contenders = [
+                    {
+                        let h = handle.clone();
+                        let s = store_a.clone();
+                        let b = Arc::clone(&barrier);
+                        std::thread::spawn(move || {
+                            b.wait();
+                            let _ = h.transfer_to(&s);
+                        })
+                    },
+                    {
+                        let h = handle.clone();
+                        let s = store_b.clone();
+                        let b = Arc::clone(&barrier);
+                        std::thread::spawn(move || {
+                            b.wait();
+                            let _ = h.transfer_to(&s);
+                        })
+                    },
+                    {
+                        let h = handle.clone();
+                        let b = Arc::clone(&barrier);
+                        std::thread::spawn(move || {
+                            b.wait();
+                            if let Ok(attempt) = h.try_retry() {
+                                let _ = attempt.wait();
+                            }
+                        })
+                    },
+                    {
+                        let h = handle.clone();
+                        let b = Arc::clone(&barrier);
+                        std::thread::spawn(move || {
+                            b.wait();
+                            if let Ok(attempt) = h.try_retry() {
+                                let _ = attempt.wait();
+                            }
+                        })
+                    },
+                ];
+                barrier.wait();
+                for contender in contenders {
+                    let _ = contender
+                        .join()
+                        .expect("concurrent recovery operation should not panic");
+                }
+                handles.push(handle);
+            }
+            for handle in &handles {
+                if handle.snapshot().phase == RecoveryPhase::Transferred {
+                    let id = handle.id();
+                    if store_a.contains(id) {
+                        store_a.try_retry(id).unwrap().wait().unwrap();
+                    } else {
+                        store_b.try_retry(id).unwrap().wait().unwrap();
+                    }
+                } else if handle.snapshot().phase == RecoveryPhase::Pending {
+                    handle.try_retry().unwrap().wait().unwrap();
+                }
+                assert_eq!(handle.snapshot().phase, RecoveryPhase::Resolved);
+            }
+            assert!(store_a.request_shutdown().wait_for(Duration::from_secs(2)).unwrap());
+            assert!(store_b.request_shutdown().wait_for(Duration::from_secs(2)).unwrap());
+        }
+    }
+
+    #[test]
+    fn test_async_recovery_future_drop_panic_retains_capacity_registration() {
+        use crate::v02::manager::capacity::ManagerCapacityPools;
+        use crate::v02::manager::capacity::ScopeCapacity;
+        use crate::v02::report::ManagerLimits;
+        use crate::v02::report::ScopeLimits;
+
+        struct ReleasedThenPanicsOnDrop(Option<Probe>);
+        impl Future for ReleasedThenPanicsOnDrop {
+            type Output = super::super::cleanup::CleanupOutcome<Probe>;
+
+            fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
+                drop(self.0.take());
+                Poll::Ready(super::super::cleanup::CleanupOutcome::Released)
+            }
+        }
+        impl Drop for ReleasedThenPanicsOnDrop {
+            fn drop(&mut self) {
+                panic!("cleanup future destructor panic");
+            }
+        }
+        struct DropPanicPolicy;
+        impl super::super::cleanup::AsyncCleanup<Probe> for DropPanicPolicy {
+            fn cleanup(
+                self: Arc<Self>,
+                resource: Probe,
+                _context: crate::v02::context::CleanupContext,
+            ) -> super::super::cleanup::CleanupFuture<Probe> {
+                Box::pin(ReleasedThenPanicsOnDrop(Some(resource)))
+            }
+        }
+
+        let resource_id = ResourceId::new(ManagerId::new_unique(), 93, 1);
+        let pools = ManagerCapacityPools::new(ManagerLimits::default());
+        let scope = ScopeCapacity::root(
+            &pools,
+            93,
+            ScopeLimits {
+                resources: 1,
+                ..ScopeLimits::default()
+            },
+        );
+        let registration = scope.resource_registration().unwrap();
+        assert_eq!(scope.resource_capacity_available(), 0);
+        let policy: Arc<dyn super::super::cleanup::AsyncCleanup<Probe>> = Arc::new(DropPanicPolicy);
+        let (payload, action) = super::async_owner(
+            resource_id,
+            Probe(Arc::new(Atomic::<usize>::new(0))),
+            policy,
+            registration,
+        );
+        let core = Arc::new(RecoveryCore::new(vec![resource_id], payload, action));
+        let report = core.try_retry().unwrap().wait().unwrap();
+        assert_eq!(report.recovery.phase, RecoveryPhase::Unconfirmed);
+        assert_eq!(core.snapshot().phase, RecoveryPhase::Unconfirmed);
+        assert_eq!(scope.resource_capacity_available(), 0, "registration must remain held");
     }
 
     #[test]
