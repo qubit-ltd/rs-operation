@@ -12,10 +12,10 @@ mod waiter;
 
 use std::sync::Arc;
 use std::sync::OnceLock;
-use qubit_atomic::Atomic;
 
 pub(super) use coordinator_state::CoordinatorState;
 pub(super) use pool_inner::PoolInner;
+use qubit_atomic::Atomic;
 pub(super) use waiter::Waiter;
 
 use super::AdmissionCoordinator;

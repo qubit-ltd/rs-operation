@@ -6,9 +6,10 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Mutex;
+
+use qubit_atomic::Atomic;
 
 use super::helpers::lock;
 use super::operation_core::OperationCore;
@@ -104,10 +105,7 @@ impl<T, E> OutcomeSlot<T, E> {
     ///
     /// `Ok(())` if the outcome was published, or the unchanged outcome if the
     ///   slot was already completed.
-    pub(crate) fn publish(
-        &self,
-        outcome: OperationOutcome<T, E>,
-    ) -> Result<(), OperationOutcome<T, E>> {
+    pub(crate) fn publish(&self, outcome: OperationOutcome<T, E>) -> Result<(), OperationOutcome<T, E>> {
         match self.cell.publish(outcome) {
             Ok(()) => {
                 self.core.mark_available();
@@ -152,9 +150,7 @@ impl<T, E> OutcomeSlot<T, E> {
     /// # Errors
     ///
     /// Returns the stored outcome error if the result was discarded.
-    pub(in crate::v02::operation) fn take_if_ready(
-        &self,
-    ) -> Result<Option<OperationOutcome<T, E>>, OutcomeError> {
+    pub(in crate::v02::operation) fn take_if_ready(&self) -> Result<Option<OperationOutcome<T, E>>, OutcomeError> {
         let result = self.cell.take_if_ready()?;
         if result.is_some() {
             self.core.mark_taken();
@@ -177,9 +173,7 @@ impl<T, E> OutcomeSlot<T, E> {
     ///
     /// Returns [`OutcomeError::WouldDeadlock`] on a blocking worker, or the
     /// stored outcome error if the result was discarded.
-    pub(in crate::v02::operation) fn take_blocking(
-        &self,
-    ) -> Result<OperationOutcome<T, E>, OutcomeError> {
+    pub(in crate::v02::operation) fn take_blocking(&self) -> Result<OperationOutcome<T, E>, OutcomeError> {
         if self.core.is_blocking_worker() {
             return Err(OutcomeError::WouldDeadlock);
         }
@@ -202,9 +196,7 @@ impl<T, E> OutcomeSlot<T, E> {
     /// # Errors
     ///
     /// Returns the stored outcome error if the result was discarded.
-    pub(in crate::v02::operation) async fn take_async(
-        &self,
-    ) -> Result<OperationOutcome<T, E>, OutcomeError> {
+    pub(in crate::v02::operation) async fn take_async(&self) -> Result<OperationOutcome<T, E>, OutcomeError> {
         let outcome = self.cell.result().await?;
         self.core.mark_taken();
         self.notify_delivery(OutcomeDelivery::Delivered);
@@ -250,11 +242,7 @@ impl<T, E> OutcomeSlot<T, E> {
             OutcomeDelivery::Delivered => DELIVERY_TAKEN,
             OutcomeDelivery::Discarded => DELIVERY_DISCARDED,
         };
-        if self
-            .delivery
-            .compare_exchange(DELIVERY_PENDING, next)
-            .is_err()
-        {
+        if self.delivery.compare_exchange(DELIVERY_PENDING, next).is_err() {
             return;
         }
         let hook = lock(&self.delivery_hook).take();

@@ -21,9 +21,10 @@ pub(super) use scope_state::ScopeState;
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::Mutex;
+
+    use qubit_atomic::Atomic;
 
     use super::Owner;
     use super::ScopeCompletion;

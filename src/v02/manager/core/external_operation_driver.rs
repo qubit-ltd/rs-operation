@@ -352,11 +352,12 @@ pub async fn drive_external<T, E, P>(
 mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use super::super::SubmissionLease;
     use super::ChildOutcomeSummary;

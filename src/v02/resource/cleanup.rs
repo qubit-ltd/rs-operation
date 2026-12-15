@@ -64,10 +64,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::time::Duration;
+
+    use qubit_atomic::Atomic;
 
     use super::AsyncCleanup;
     use super::AsyncCleanupJob;

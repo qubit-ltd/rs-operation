@@ -48,7 +48,6 @@ use crate::v02::report::RecoveryStoreOptions;
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::fmt::Display;
     use std::fmt::Formatter;
     use std::future::Future;
@@ -60,6 +59,8 @@ mod tests {
     use std::task::Wake;
     use std::task::Waker;
     use std::time::Duration;
+
+    use qubit_atomic::Atomic;
 
     use super::RecoveryAction;
     use super::RecoveryCore;
@@ -195,10 +196,7 @@ mod tests {
         assert_eq!(sync_report.recovery.failures_total, 0);
         assert_eq!(terminal_calls.load_seq_cst(), 1);
         assert_eq!(drops.load_seq_cst(), 1);
-        assert!(
-            wakes.load_seq_cst() > 0,
-            "completion should wake the pending observer"
-        );
+        assert!(wakes.load_seq_cst() > 0, "completion should wake the pending observer");
     }
 
     #[test]
@@ -390,8 +388,12 @@ mod tests {
             calls: Atomic::<usize>::new(0),
             poll,
         });
-        let (payload, action) =
-            super::async_owner(resource_id, Probe(Arc::new(Atomic::<usize>::new(0))), policy, registration);
+        let (payload, action) = super::async_owner(
+            resource_id,
+            Probe(Arc::new(Atomic::<usize>::new(0))),
+            policy,
+            registration,
+        );
         let group = Arc::new(RecoveryCore::new(vec![resource_id], payload, action));
         let recovery_store =
             store.then(|| super::RecoveryStore::new(crate::v02::report::RecoveryStoreOptions::default()).unwrap());

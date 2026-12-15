@@ -6,12 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
 use std::time::Duration;
 use std::time::Instant;
+
+use qubit_atomic::Atomic;
 
 use super::core_facts::CoreFacts;
 use super::helpers::lock;
@@ -370,10 +371,7 @@ impl OperationCore {
     /// # Returns
     ///
     /// A ready settlement report or a pending snapshot after timeout.
-    pub(in crate::v02::operation) fn wait_settlement_for(
-        &self,
-        timeout: Duration,
-    ) -> SettlementWait {
+    pub(in crate::v02::operation) fn wait_settlement_for(&self, timeout: Duration) -> SettlementWait {
         let until = Instant::now().checked_add(timeout);
         let mut facts = lock(&self.facts);
         loop {
@@ -445,10 +443,7 @@ impl OperationCore {
     /// # Returns
     ///
     /// A future resolving to settlement, a pending snapshot, or a clock error.
-    pub(in crate::v02::operation) fn wait_settlement_until(
-        &self,
-        deadline: Deadline,
-    ) -> SettlementUntil<'_> {
+    pub(in crate::v02::operation) fn wait_settlement_until(&self, deadline: Deadline) -> SettlementUntil<'_> {
         SettlementUntil {
             core: self,
             deadline,

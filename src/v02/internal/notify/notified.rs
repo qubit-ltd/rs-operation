@@ -52,19 +52,11 @@ impl Future for Notified {
         let changed = {
             let mut state = lock(&inner.state);
             if state.generation != self.generation {
-                if let Some(index) = state
-                    .waiters
-                    .iter()
-                    .position(|(waiter_id, _)| *waiter_id == id)
-                {
+                if let Some(index) = state.waiters.iter().position(|(waiter_id, _)| *waiter_id == id) {
                     removed_waker = Some(state.waiters.swap_remove(index).1);
                 }
                 true
-            } else if let Some((_, existing)) = state
-                .waiters
-                .iter_mut()
-                .find(|(waiter_id, _)| *waiter_id == id)
-            {
+            } else if let Some((_, existing)) = state.waiters.iter_mut().find(|(waiter_id, _)| *waiter_id == id) {
                 if !existing.will_wake(new_waker.as_ref().expect("new waker is present")) {
                     removed_waker = Some(std::mem::replace(
                         existing,

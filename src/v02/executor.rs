@@ -49,7 +49,6 @@ pub(crate) use thread_pool_permit::ThreadPoolPermit;
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::panic::AssertUnwindSafe;
     use std::panic::catch_unwind;
@@ -63,6 +62,8 @@ mod tests {
     use std::thread;
     use std::time::Duration;
     use std::time::Instant;
+
+    use qubit_atomic::Atomic;
 
     use super::CleanupExecutor;
     use super::ExecutorCreateError;
@@ -640,8 +641,7 @@ mod tests {
 
         let queued = Arc::new(Atomic::new(false));
         let queued_job = Arc::clone(&queued);
-        pool.try_submit(move || queued_job.store_seq_cst(true))
-            .unwrap();
+        pool.try_submit(move || queued_job.store_seq_cst(true)).unwrap();
         let rejected = Arc::new(Atomic::new(false));
         let rejected_job = Arc::clone(&rejected);
         let failure = pool

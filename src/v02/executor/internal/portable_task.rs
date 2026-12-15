@@ -8,14 +8,14 @@
 
 //! Waker-backed state and scheduling for one portable executor future.
 
-
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::Weak;
 use std::task::Wake;
+
+use qubit_atomic::Atomic;
 
 use super::PortableInner;
 use super::lock;

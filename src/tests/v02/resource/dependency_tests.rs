@@ -6,8 +6,9 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::sync::Arc;
+
+use qubit_atomic::Atomic;
 
 use crate::v02::report::CleanupDependencyError;
 use crate::v02::report::ManagerId;

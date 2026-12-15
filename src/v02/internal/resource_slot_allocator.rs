@@ -33,11 +33,12 @@ fn allocate_from(counter: &Atomic<u64>) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::collections::HashSet;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::thread;
+
+    use qubit_atomic::Atomic;
 
     use super::allocate_from;
 

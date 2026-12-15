@@ -313,11 +313,7 @@ fn test_child_cleanup_keeps_parent_resource_until_its_last_parent_ref_is_release
         parent.wait_outcome().unwrap(),
         OperationOutcome::Succeeded(())
     ));
-    assert_eq!(
-        drops.load_seq_cst(),
-        0,
-        "child cleanup still owns the parent reference"
-    );
+    assert_eq!(drops.load_seq_cst(), 0, "child cleanup still owns the parent reference");
     assert!(matches!(
         parent.wait_settlement_for(Duration::ZERO).unwrap(),
         SettlementWait::Pending(_)

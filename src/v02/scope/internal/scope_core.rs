@@ -1459,6 +1459,7 @@ mod lifecycle_tests {
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::sync::Weak;
+
     use qubit_atomic::Atomic;
 
     use super::ScopeCore;
@@ -1672,9 +1673,7 @@ mod lifecycle_tests {
         let observed = Arc::clone(&permit_available_at_settlement);
         let settlement_core = Arc::clone(&core);
         core.on_settlement_ready(move || {
-            observed.store_seq_cst(
-                settlement_core.capacity().resource_scope_permits().is_ok(),
-            );
+            observed.store_seq_cst(settlement_core.capacity().resource_scope_permits().is_ok());
         });
         core.end();
         resources.end();

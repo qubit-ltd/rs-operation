@@ -142,9 +142,10 @@ impl AdmissionCoordinator {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use qubit_atomic::Atomic;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use super::AdmissionCoordinator;
 

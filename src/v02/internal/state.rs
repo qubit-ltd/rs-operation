@@ -20,10 +20,11 @@ pub(crate) use state_cell::StateCell;
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::sync::Weak;
     use std::task::Context;
+
+    use qubit_atomic::Atomic;
 
     use super::StateCell;
     use crate::v02::report::OperationOutcome;
@@ -37,8 +38,7 @@ mod tests {
     impl Drop for LockCheckingDrop {
         fn drop(&mut self) {
             if let Some(cell) = self.cell.upgrade() {
-                self.dropped_outside_lock
-                    .store_seq_cst(cell.state.try_lock().is_ok());
+                self.dropped_outside_lock.store_seq_cst(cell.state.try_lock().is_ok());
             }
         }
     }
@@ -65,10 +65,7 @@ mod tests {
         assert!(future.as_mut().poll(&mut context).is_pending());
         drop(future);
 
-        assert!(
-            cell.publish(OperationOutcome::Succeeded(Box::new(91)))
-                .is_ok()
-        );
+        assert!(cell.publish(OperationOutcome::Succeeded(Box::new(91))).is_ok());
         let outcome = cell
             .take_if_ready()
             .expect("cancelled observation must not take result")
@@ -101,9 +98,6 @@ mod tests {
             OperationOutcome::Succeeded(value) => assert_eq!(*value, 73),
             _ => panic!("expected successful outcome"),
         }
-        assert_eq!(
-            cell.take_if_ready().unwrap_err(),
-            OutcomeError::AlreadyTaken
-        );
+        assert_eq!(cell.take_if_ready().unwrap_err(), OutcomeError::AlreadyTaken);
     }
 }

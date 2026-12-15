@@ -10,8 +10,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::Atomic;
 use std::thread::JoinHandle;
+
+use qubit_atomic::Atomic;
 
 use super::super::lock;
 use super::super::map_executor_admission;

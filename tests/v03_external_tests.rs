@@ -118,19 +118,12 @@ impl Drop for ReleaseOutcomeOnDrop {
 impl OperationControl for Prepared {
     fn request_stop(&self, _: StopReason) {
         self.panic_if_requested(PANIC_PAYLOAD_STOP);
-        assert_eq!(
-            self.panic_flags.load_seq_cst() & 1,
-            0,
-            "request_stop panic requested"
-        );
+        assert_eq!(self.panic_flags.load_seq_cst() & 1, 0, "request_stop panic requested");
         self.stop_calls.seq_cst().fetch_add(1);
     }
     fn snapshot(&self) -> ChildSnapshot {
         self.panic_if_requested(PANIC_PAYLOAD_SNAPSHOT);
-        assert!(
-            !self.panic_snapshot.load_seq_cst(),
-            "snapshot panic requested"
-        );
+        assert!(!self.panic_snapshot.load_seq_cst(), "snapshot panic requested");
         ChildSnapshot {
             operation_id: self.id.lock().unwrap().expect("bound before polling"),
             execution: ExecutionPhase::Queued,
@@ -142,11 +135,7 @@ impl OperationControl for Prepared {
     }
     fn poll_outcome(&self, cx: &mut Context<'_>) -> Poll<ChildOutcomeSummary> {
         self.panic_if_requested(PANIC_PAYLOAD_SUMMARY);
-        assert_eq!(
-            self.panic_flags.load_seq_cst() & 2,
-            0,
-            "poll_outcome panic requested"
-        );
+        assert_eq!(self.panic_flags.load_seq_cst() & 2, 0, "poll_outcome panic requested");
         self.summary_polls.seq_cst().fetch_add(1);
         if !self.summary_ready.load_seq_cst() {
             *self.summary_waker.lock().unwrap() = Some(cx.waker().clone());
@@ -172,11 +161,7 @@ impl OperationControl for Prepared {
     }
     fn poll_release(&self, cx: &mut Context<'_>) -> Poll<ChildRelease> {
         self.panic_if_requested(PANIC_PAYLOAD_RELEASE);
-        assert_eq!(
-            self.panic_flags.load_seq_cst() & 4,
-            0,
-            "poll_release panic requested"
-        );
+        assert_eq!(self.panic_flags.load_seq_cst() & 4, 0, "poll_release panic requested");
         self.release_polls.seq_cst().fetch_add(1);
         if !self.release_ready.load_seq_cst() {
             *self.release_waker.lock().unwrap() = Some(cx.waker().clone());
@@ -330,9 +315,7 @@ impl Prepared {
 fn test_external_payload_bind_drop_panic_does_not_escape() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Prepared::ready_fixture();
-    prepared
-        .panic_bind_payload
-        .store_seq_cst(true);
+    prepared.panic_bind_payload.store_seq_cst(true);
 
     let submitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         manager.try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -341,10 +324,7 @@ fn test_external_payload_bind_drop_panic_does_not_escape() {
     let mut external = submitted
         .unwrap()
         .expect("bind panic should remain an accepted setup failure");
-    assert_eq!(
-        prepared.payload_drop_attempts.load_seq_cst(),
-        1
-    );
+    assert_eq!(prepared.payload_drop_attempts.load_seq_cst(), 1);
     assert!(matches!(
         external.wait_outcome().unwrap(),
         OperationOutcome::ExecutionFailed(_)
@@ -364,9 +344,7 @@ fn test_external_payload_bind_drop_panic_does_not_escape() {
 fn test_external_payload_async_bind_drop_panic_does_not_escape() {
     let manager = AsyncOperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Prepared::ready_fixture();
-    prepared
-        .panic_bind_payload
-        .store_seq_cst(true);
+    prepared.panic_bind_payload.store_seq_cst(true);
 
     let submitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         manager.try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -378,10 +356,7 @@ fn test_external_payload_async_bind_drop_panic_does_not_escape() {
     let mut external = submitted
         .unwrap()
         .expect("bind panic should remain an accepted setup failure");
-    assert_eq!(
-        prepared.payload_drop_attempts.load_seq_cst(),
-        1
-    );
+    assert_eq!(prepared.payload_drop_attempts.load_seq_cst(), 1);
     assert!(matches!(
         block_on_bounded(external.wait_outcome(), "async external outcome", || format!(
             "outcome_polls={}",
@@ -391,10 +366,7 @@ fn test_external_payload_async_bind_drop_panic_does_not_escape() {
         OperationOutcome::ExecutionFailed(_)
     ));
     let _ = block_on_bounded(external.wait_settlement(), "async external settlement", || {
-        format!(
-            "settlement_polls={}",
-            prepared.settlement_polls.load_seq_cst()
-        )
+        format!("settlement_polls={}", prepared.settlement_polls.load_seq_cst())
     });
 }
 
@@ -409,9 +381,7 @@ fn test_external_payload_driver_callback_matrix_preserves_progress() {
     ] {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let prepared = Prepared::ready_fixture();
-        prepared
-            .panic_payload_flags
-            .store_seq_cst(flag);
+        prepared.panic_payload_flags.store_seq_cst(flag);
         prepared.fail_bind.store_seq_cst(fail_bind);
         let handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -475,7 +445,9 @@ fn test_external_protocol_fault_panics_are_queryable_and_stop_polling() {
         prepared.panic_flags.store_seq_cst(mask);
         if mismatch {
             *prepared.protocol_fault_id.lock().unwrap() = Some(foreign_id);
-            prepared.panic_flags.store_seq_cst(if port == ExternalProtocolPort::Release { 64 } else { 128 });
+            prepared
+                .panic_flags
+                .store_seq_cst(if port == ExternalProtocolPort::Release { 64 } else { 128 });
         }
         let mut handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
@@ -676,10 +648,7 @@ impl PreparedExternalOperation<usize, ()> for Prepared {
     fn activate(self: Arc<Self>, scope: OperationScope) -> Result<(), ExecutionFailure> {
         self.activated.seq_cst().fetch_add(1);
         self.panic_if_requested(PANIC_PAYLOAD_ACTIVATE);
-        assert!(
-            !self.panic_activate.load_seq_cst(),
-            "activate panic requested"
-        );
+        assert!(!self.panic_activate.load_seq_cst(), "activate panic requested");
         if self.panic_flags.load_seq_cst() & 32 != 0 {
             return Err(ExecutionFailure {
                 operation_id: self.id.lock().unwrap().expect("bound before activation"),
@@ -1207,9 +1176,7 @@ fn test_dropping_handle_does_not_drop_driver_owner_or_release_obligation() {
 fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let snapshot_panics = Prepared::ready_fixture();
-    snapshot_panics
-        .panic_snapshot
-        .store_seq_cst(true);
+    snapshot_panics.panic_snapshot.store_seq_cst(true);
     let mut snapshot_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&snapshot_panics))
         .unwrap();
@@ -1218,16 +1185,11 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
         OperationOutcome::ExecutionFailed(_)
     ));
     assert_eq!(snapshot_panics.activated.load_seq_cst(), 0);
-    assert_eq!(
-        snapshot_panics.abandon_calls.load_seq_cst(),
-        1
-    );
+    assert_eq!(snapshot_panics.abandon_calls.load_seq_cst(), 1);
     snapshot_handle.wait_settlement().unwrap();
 
     let activation_panics = Prepared::ready_fixture();
-    activation_panics
-        .panic_activate
-        .store_seq_cst(true);
+    activation_panics.panic_activate.store_seq_cst(true);
     let mut activation_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&activation_panics))
         .unwrap();
@@ -1236,18 +1198,11 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
         OperationOutcome::ExecutionFailed(_)
     ));
     assert_eq!(activation_panics.activated.load_seq_cst(), 1);
-    assert_eq!(
-        activation_panics
-            .abandon_calls
-            .load_seq_cst(),
-        0
-    );
+    assert_eq!(activation_panics.abandon_calls.load_seq_cst(), 0);
     activation_handle.wait_settlement().unwrap();
 
     let activation_error = Prepared::ready_fixture();
-    activation_error
-        .panic_flags
-        .store_seq_cst(32);
+    activation_error.panic_flags.store_seq_cst(32);
     let mut error_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&activation_error))
         .unwrap();
@@ -1256,10 +1211,7 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
         OperationOutcome::ExecutionFailed(_)
     ));
     assert_eq!(activation_error.activated.load_seq_cst(), 1);
-    assert_eq!(
-        activation_error.abandon_calls.load_seq_cst(),
-        0
-    );
+    assert_eq!(activation_error.abandon_calls.load_seq_cst(), 0);
     error_handle.wait_settlement().unwrap();
 }
 
@@ -1267,16 +1219,12 @@ fn test_callback_panics_are_captured_and_activation_panic_is_not_abandoned() {
 fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let stop_panics = Prepared::ready_fixture();
-    stop_panics
-        .outcome_ready
-        .store_seq_cst(false);
+    stop_panics.outcome_ready.store_seq_cst(false);
     let _release_outcome_on_drop = ReleaseOutcomeOnDrop(Arc::clone(&stop_panics));
     let (driver_waiting_tx, driver_waiting_rx) = std::sync::mpsc::channel();
     *stop_panics.driver_waiting_tx.lock().unwrap() = Some(driver_waiting_tx);
     stop_panics.panic_flags.store_seq_cst(1);
-    stop_panics
-        .panic_payload_flags
-        .store_seq_cst(PANIC_PAYLOAD_STOP);
+    stop_panics.panic_payload_flags.store_seq_cst(PANIC_PAYLOAD_STOP);
     let stop_handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&stop_panics))
         .unwrap();
@@ -1296,31 +1244,19 @@ fn test_external_payload_request_stop_and_outcome_poll_panics_are_captured() {
     let (outcome, settlement) = wait_handle_bounded(stop_handle);
     assert!(matches!(outcome, OperationOutcome::Stopped(_)));
     assert_eq!(settlement.status, SettlementStatus::Released);
-    assert_eq!(
-        stop_panics
-            .payload_drop_attempts
-            .load_seq_cst(),
-        1
-    );
+    assert_eq!(stop_panics.payload_drop_attempts.load_seq_cst(), 1);
 
     for (panic_bit, payload_bit) in [(2, PANIC_PAYLOAD_SUMMARY), (16, PANIC_PAYLOAD_TAKE_OUTCOME)] {
         let prepared = Prepared::ready_fixture();
-        prepared
-            .panic_flags
-            .store_seq_cst(panic_bit);
-        prepared
-            .panic_payload_flags
-            .store_seq_cst(payload_bit);
+        prepared.panic_flags.store_seq_cst(panic_bit);
+        prepared.panic_payload_flags.store_seq_cst(payload_bit);
         let handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
             .unwrap();
         let (outcome, settlement) = wait_handle_bounded(handle);
         assert!(matches!(outcome, OperationOutcome::ExecutionFailed(_)));
         assert_eq!(settlement.status, SettlementStatus::Released);
-        assert_eq!(
-            prepared.payload_drop_attempts.load_seq_cst(),
-            1
-        );
+        assert_eq!(prepared.payload_drop_attempts.load_seq_cst(), 1);
     }
 }
 
@@ -1336,21 +1272,14 @@ fn test_external_payload_release_and_settlement_panics_keep_scope_pending_withou
         })
         .unwrap();
         let prepared = Prepared::ready_fixture();
-        prepared
-            .panic_flags
-            .store_seq_cst(panic_bit);
-        prepared
-            .panic_payload_flags
-            .store_seq_cst(payload_bit);
+        prepared.panic_flags.store_seq_cst(panic_bit);
+        prepared.panic_payload_flags.store_seq_cst(payload_bit);
         let handle = manager
             .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
             .unwrap();
         let observer = handle.observer();
         assert!(matches!(wait_outcome_bounded(handle), OperationOutcome::Succeeded(7)));
-        assert_eq!(
-            prepared.payload_drop_attempts.load_seq_cst(),
-            1
-        );
+        assert_eq!(prepared.payload_drop_attempts.load_seq_cst(), 1);
         assert!(matches!(
             observer
                 .wait_settlement_for(std::time::Duration::from_millis(10))
@@ -1559,9 +1488,7 @@ fn test_external_frame_ends_at_typed_outcome_while_release_is_still_pending() {
 fn test_typed_outcome_precedes_settlement_and_ready_settlement_is_not_repolled() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let prepared = Prepared::ready_fixture();
-    prepared
-        .settlement_ready
-        .store_seq_cst(false);
+    prepared.settlement_ready.store_seq_cst(false);
     let mut handle = manager
         .try_submit_external(OperationOptions::default(), Arc::clone(&prepared))
         .unwrap();
@@ -1976,10 +1903,7 @@ fn test_async_manager_drives_external_activation_on_portable_executor() {
             .is_some_and(|name| name.starts_with("qubit-operation-async-"))
     );
     block_on_bounded(handle.wait_settlement(), "async manager external settlement", || {
-        format!(
-            "settlement_polls={}",
-            prepared.settlement_polls.load_seq_cst()
-        )
+        format!("settlement_polls={}", prepared.settlement_polls.load_seq_cst())
     });
 }
 
@@ -2067,9 +1991,7 @@ fn test_parent_external_child_reuses_draining_group_slot() {
     busy_operation.wait_settlement().unwrap();
 
     let prepared = Prepared::ready_fixture();
-    prepared
-        .settlement_ready
-        .store_seq_cst(false);
+    prepared.settlement_ready.store_seq_cst(false);
     prepared.panic_flags.store_seq_cst(256);
     let mut child = parent_manager
         .as_async()
@@ -2133,9 +2055,7 @@ fn test_group_unsettled_count_covers_claimed_external_bind_before_registration()
     let group = manager.group(qubit_operation::GroupOptions { capacity: 1 }).unwrap();
     let group_manager = manager.with_group(&group).unwrap();
     let prepared = Prepared::ready_fixture();
-    prepared
-        .settlement_ready
-        .store_seq_cst(false);
+    prepared.settlement_ready.store_seq_cst(false);
     let (bind_entered_tx, bind_entered_rx) = std::sync::mpsc::channel();
     let proceed = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     *prepared.bind_gate.lock().unwrap() = Some(BindGate {

@@ -26,13 +26,14 @@ pub use stop_signal::StopSignal;
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::pin::Pin;
     use std::sync::Arc;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use super::OperationContext;
     use crate::v02::protocol::BudgetError;
@@ -148,9 +149,7 @@ mod tests {
     }
 
     unsafe fn wake_reentrant_waker_by_ref(data: *const ()) {
-        let probe = std::mem::ManuallyDrop::new(unsafe {
-            Arc::from_raw(data.cast::<ReentrantWakerProbe>())
-        });
+        let probe = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(data.cast::<ReentrantWakerProbe>()) });
         probe.callback(false);
     }
 
@@ -179,11 +178,7 @@ mod tests {
         }
     }
 
-    fn options(
-        clock: Arc<dyn ClockSource>,
-        domain: ClockDomainId,
-        deadline: u64,
-    ) -> ContextOptions {
+    fn options(clock: Arc<dyn ClockSource>, domain: ClockDomainId, deadline: u64) -> ContextOptions {
         ContextOptions {
             clock: Some(clock),
             deadline: Some(Deadline::at(MonotonicTime::new(domain, deadline))),
@@ -224,10 +219,7 @@ mod tests {
             })
             .unwrap();
 
-        assert!(matches!(
-            cleanup.check(),
-            Err(ContextError::BudgetRejected(_))
-        ));
+        assert!(matches!(cleanup.check(), Err(ContextError::BudgetRejected(_))));
         assert_eq!(policy.calls.load_seq_cst(), 1);
     }
 
@@ -290,10 +282,7 @@ mod tests {
         use std::future::Future;
         use std::task::Poll;
 
-        assert!(matches!(
-            Pin::as_mut(&mut signal).poll(&mut task),
-            Poll::Pending
-        ));
+        assert!(matches!(Pin::as_mut(&mut signal).poll(&mut task), Poll::Pending));
         waker.wake_by_ref();
         #[allow(clippy::waker_clone_wake)]
         {
@@ -320,10 +309,7 @@ mod tests {
         let mut task = std::task::Context::from_waker(&waker);
         use std::future::Future;
         use std::task::Poll;
-        assert!(matches!(
-            Pin::as_mut(&mut signal).poll(&mut task),
-            Poll::Ready(())
-        ));
+        assert!(matches!(Pin::as_mut(&mut signal).poll(&mut task), Poll::Ready(())));
 
         assert_eq!(wake.0.load_seq_cst(), 1);
         assert_eq!(clock.registration_wakes.load_seq_cst(), 1);
@@ -346,11 +332,7 @@ mod tests {
             fn now(&self) -> MonotonicTime {
                 MonotonicTime::new(self.domain, self.ticks.load_seq_cst() as u64)
             }
-            fn register_deadline(
-                &self,
-                _at: MonotonicTime,
-                _wake: Waker,
-            ) -> Box<dyn TimerRegistration> {
+            fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
                 self.registrations.seq_cst().fetch_add(1);
                 Box::new(Registration(Arc::clone(&self.cancellations)))
             }
@@ -367,15 +349,11 @@ mod tests {
         let first = Waker::from(Arc::new(CountWake(Atomic::<usize>::new(0))));
         let second = Waker::from(Arc::new(CountWake(Atomic::<usize>::new(0))));
         assert!(matches!(
-            signal
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(&first)),
+            signal.as_mut().poll(&mut std::task::Context::from_waker(&first)),
             Poll::Pending
         ));
         assert!(matches!(
-            signal
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(&first)),
+            signal.as_mut().poll(&mut std::task::Context::from_waker(&first)),
             Poll::Pending
         ));
         // `will_wake` may return false even for the same task.
@@ -383,24 +361,18 @@ mod tests {
         assert!((1..=2).contains(&registrations));
         assert_eq!(clock.cancellations.load_seq_cst(), registrations - 1);
         assert!(matches!(
-            signal
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(&second)),
+            signal.as_mut().poll(&mut std::task::Context::from_waker(&second)),
             Poll::Pending
         ));
         assert_eq!(clock.registrations.load_seq_cst(), registrations + 1);
         assert_eq!(clock.cancellations.load_seq_cst(), registrations);
         clock.ticks.store_seq_cst(10);
         assert!(matches!(
-            signal
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(&second)),
+            signal.as_mut().poll(&mut std::task::Context::from_waker(&second)),
             Poll::Ready(())
         ));
         assert!(matches!(
-            signal
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(&second)),
+            signal.as_mut().poll(&mut std::task::Context::from_waker(&second)),
             Poll::Ready(())
         ));
         assert_eq!(context.stop_reason(), Some(StopReason::Timeout));
@@ -413,9 +385,7 @@ mod tests {
                 .unwrap(),
         );
         assert!(matches!(
-            pending
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(&first)),
+            pending.as_mut().poll(&mut std::task::Context::from_waker(&first)),
             Poll::Pending
         ));
         drop(pending);
@@ -471,10 +441,7 @@ mod tests {
             })
             .unwrap();
 
-        assert!(matches!(
-            child.check(),
-            Err(ContextError::BudgetRejected(_))
-        ));
+        assert!(matches!(child.check(), Err(ContextError::BudgetRejected(_))));
         assert_eq!(parent_policy.calls.load_seq_cst(), 1);
         assert_eq!(child_policy.calls.load_seq_cst(), 1);
     }

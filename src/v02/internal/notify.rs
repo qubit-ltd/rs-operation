@@ -20,7 +20,6 @@ pub(crate) use signal::Notify;
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
@@ -32,6 +31,8 @@ mod tests {
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use super::Inner;
     use super::Notified;
@@ -126,10 +127,7 @@ mod tests {
 
     impl ReentrantWaker {
         fn check(&self) {
-            let inner = self
-                .inner
-                .upgrade()
-                .expect("notification should remain alive");
+            let inner = self.inner.upgrade().expect("notification should remain alive");
             let readable = match inner.state.try_lock() {
                 Ok(state) => {
                     let _observed_generation = state.generation;
@@ -143,8 +141,7 @@ mod tests {
 
     unsafe fn clone_waker(data: *const ()) -> RawWaker {
         // SAFETY: the RawWaker vtable receives the live Arc pointer installed below.
-        let arc =
-            std::mem::ManuallyDrop::new(unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) });
+        let arc = std::mem::ManuallyDrop::new(unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) });
         arc.check();
         let cloned = Arc::clone(&arc);
         RawWaker::new(Arc::into_raw(cloned).cast(), &VTABLE)
@@ -158,8 +155,7 @@ mod tests {
 
     unsafe fn wake_by_ref_waker(data: *const ()) {
         // SAFETY: by-ref wake borrows the live pointer installed in the RawWaker.
-        let arc =
-            std::mem::ManuallyDrop::new(unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) });
+        let arc = std::mem::ManuallyDrop::new(unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) });
         arc.check();
     }
 
@@ -169,8 +165,7 @@ mod tests {
         arc.check();
     }
 
-    static VTABLE: RawWakerVTable =
-        RawWakerVTable::new(clone_waker, wake_waker, wake_by_ref_waker, drop_waker);
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(clone_waker, wake_waker, wake_by_ref_waker, drop_waker);
 
     #[test]
     fn test_reentrant_waker_runs_outside_lock() {
@@ -183,16 +178,10 @@ mod tests {
         let waker = unsafe { Waker::from_raw(raw) };
         let mut notified = Box::pin(notify.notified());
         assert!(poll_once(notified.as_mut(), &waker).is_pending());
-        assert!(
-            probe.outside_lock.load_seq_cst(),
-            "waker clone must run outside lock"
-        );
+        assert!(probe.outside_lock.load_seq_cst(), "waker clone must run outside lock");
         probe.outside_lock.store_seq_cst(true);
         notify.notify_waiters();
-        assert!(
-            probe.outside_lock.load_seq_cst(),
-            "wake must run outside lock"
-        );
+        assert!(probe.outside_lock.load_seq_cst(), "wake must run outside lock");
         drop(notified);
 
         let mut cancelled = Box::pin(notify.notified());

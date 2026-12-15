@@ -11,8 +11,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Barrier;
 use std::sync::Mutex;
-use qubit_atomic::Atomic;
 use std::sync::mpsc;
+
+use qubit_atomic::Atomic;
 
 use super::ExecutionKind;
 use super::ManagerCore;
@@ -642,7 +643,8 @@ impl SubmissionLease for CountingLease {
             OutcomeDelivery::Delivered => &self.0.delivered,
             OutcomeDelivery::Discarded => &self.0.discarded,
         }
-        .seq_cst().fetch_add(1);
+        .seq_cst()
+        .fetch_add(1);
     }
 }
 

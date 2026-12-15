@@ -11,6 +11,7 @@ use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
+
 use qubit_atomic::Atomic;
 
 use super::AdmissionError;
@@ -897,11 +898,12 @@ mod production_pending_tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use qubit_atomic::Atomic;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
     use std::time::Duration;
+
+    use qubit_atomic::Atomic;
 
     use super::AsyncOperationManager;
     use crate::v02::report::ManagerOptions;

@@ -89,12 +89,13 @@ pub(in crate::v02::resource::recovery) async fn wait_attempt_async(
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::sync::Arc;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use super::AttemptObservation;
     use super::publish_attempt;

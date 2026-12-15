@@ -293,11 +293,12 @@ fn poll_managed_fact<V: Clone>(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use super::ManagedOperationControl;
     use crate::v02::context::OperationContext;

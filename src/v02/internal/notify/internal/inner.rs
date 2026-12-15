@@ -8,9 +8,10 @@
 
 //! Shared notification state used by asynchronous and blocking observers.
 
-use qubit_atomic::Atomic;
 use std::sync::Condvar;
 use std::sync::Mutex;
+
+use qubit_atomic::Atomic;
 
 use super::WaitState;
 

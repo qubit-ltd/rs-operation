@@ -478,11 +478,12 @@ impl ScopeCore {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::collections::HashMap;
     use std::panic::AssertUnwindSafe;
     use std::sync::Arc;
     use std::sync::Mutex;
+
+    use qubit_atomic::Atomic;
 
     use super::super::internal::State;
     use super::ScopeCompletion;

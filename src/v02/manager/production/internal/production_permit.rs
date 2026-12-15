@@ -7,6 +7,7 @@
 // =============================================================================
 
 use std::sync::Arc;
+
 use qubit_atomic::Atomic;
 
 use super::super::CapacityPermit;

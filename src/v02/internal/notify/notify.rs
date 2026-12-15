@@ -100,7 +100,6 @@ impl Notify {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::panic;
     use std::panic::AssertUnwindSafe;
     use std::pin::Pin;
@@ -109,6 +108,8 @@ mod tests {
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::Atomic;
 
     use super::super::Notified;
     use super::Notify;
@@ -140,10 +141,7 @@ mod tests {
     fn register_waiter(notify: &Notify, waker: &Waker) -> Pin<Box<Notified>> {
         let mut notified = Box::pin(notify.notified());
         let mut context = Context::from_waker(waker);
-        assert!(matches!(
-            notified.as_mut().poll(&mut context),
-            Poll::Pending
-        ));
+        assert!(matches!(notified.as_mut().poll(&mut context), Poll::Pending));
         notified
     }
 
@@ -158,10 +156,7 @@ mod tests {
 
         let result = panic::catch_unwind(AssertUnwindSafe(|| notify.notify_waiters()));
 
-        assert!(
-            result.is_ok(),
-            "panic payload disposal escaped notification"
-        );
+        assert!(result.is_ok(), "panic payload disposal escaped notification");
         assert_eq!(later_wakes.load_seq_cst(), 1);
     }
 }

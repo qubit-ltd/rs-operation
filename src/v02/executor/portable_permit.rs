@@ -6,10 +6,11 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
+
+use qubit_atomic::Atomic;
 
 use super::PortableInner;
 use super::PortableTask;

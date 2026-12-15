@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::Atomic;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -14,6 +13,8 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 use std::time::Duration;
+
+use qubit_atomic::Atomic;
 
 use super::AsyncOperationHandle;
 use super::OperationHandle;
@@ -75,8 +76,7 @@ fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
 }
 
 /// Creates a synchronous handle and the outcome slot shared with its core.
-fn handle<T: Send + 'static, E: Send + 'static>() -> (OperationHandle<T, E>, Arc<OutcomeSlot<T, E>>)
-{
+fn handle<T: Send + 'static, E: Send + 'static>() -> (OperationHandle<T, E>, Arc<OutcomeSlot<T, E>>) {
     let core = OperationCore::new(OperationId::new_unique());
     let slot = Arc::new(OutcomeSlot::new(Arc::clone(&core)));
     let handle = OperationHandle::new(Arc::clone(&core), Arc::clone(&slot), Arc::new(NoopStop));
@@ -84,12 +84,10 @@ fn handle<T: Send + 'static, E: Send + 'static>() -> (OperationHandle<T, E>, Arc
 }
 
 /// Creates an asynchronous handle and its shared outcome slot for tests.
-fn async_handle<T: Send + 'static, E: Send + 'static>()
--> (AsyncOperationHandle<T, E>, Arc<OutcomeSlot<T, E>>) {
+fn async_handle<T: Send + 'static, E: Send + 'static>() -> (AsyncOperationHandle<T, E>, Arc<OutcomeSlot<T, E>>) {
     let core = OperationCore::new(OperationId::new_unique());
     let slot = Arc::new(OutcomeSlot::new(Arc::clone(&core)));
-    let handle =
-        AsyncOperationHandle::new(Arc::clone(&core), Arc::clone(&slot), Arc::new(NoopStop));
+    let handle = AsyncOperationHandle::new(Arc::clone(&core), Arc::clone(&slot), Arc::new(NoopStop));
     (handle, slot)
 }
 
@@ -107,10 +105,7 @@ fn test_take_outcome_exactly_once() {
         handle.try_take_outcome(),
         Ok(Some(OperationOutcome::Succeeded(73)))
     ));
-    assert_eq!(
-        handle.try_take_outcome().unwrap_err(),
-        OutcomeError::AlreadyTaken
-    );
+    assert_eq!(handle.try_take_outcome().unwrap_err(), OutcomeError::AlreadyTaken);
 }
 
 #[test]
@@ -189,11 +184,7 @@ fn test_unfinished_handle_drop_requests_stop() {
     let observer = handle.observer();
     drop(handle);
     assert_eq!(
-        observer
-            .snapshot()
-            .stop
-            .as_ref()
-            .map(|report| report.reason),
+        observer.snapshot().stop.as_ref().map(|report| report.reason),
         Some(StopReason::UserCancelled)
     );
     assert_eq!(observer.snapshot().outcome, OutcomeAvailability::Discarded);
@@ -211,10 +202,7 @@ fn test_async_handle_stop_request_records_first_reason() {
         handle.request_stop(StopReason::Timeout),
         StopRequestStatus::AlreadyRequested
     );
-    assert_eq!(
-        slot.stop_report().unwrap().reason,
-        StopReason::UserCancelled
-    );
+    assert_eq!(slot.stop_report().unwrap().reason, StopReason::UserCancelled);
 }
 
 #[test]
@@ -227,10 +215,7 @@ fn test_handle_stop_request_after_finish_is_rejected() {
     );
 
     let (async_handle, _) = async_handle::<u32, ()>();
-    async_handle
-        .parts()
-        .core
-        .set_execution(ExecutionPhase::Finished);
+    async_handle.parts().core.set_execution(ExecutionPhase::Finished);
     assert_eq!(
         async_handle.request_stop(StopReason::UserCancelled),
         StopRequestStatus::AlreadyFinished
@@ -248,13 +233,7 @@ fn test_settlement_is_published_once_and_stays_immutable() {
         .publish_settlement(settlement(id, SettlementStatus::Transferred))
         .unwrap();
     let second_candidate = settlement(id, SettlementStatus::Released);
-    assert!(
-        handle
-            .parts()
-            .core
-            .publish_settlement(second_candidate)
-            .is_err()
-    );
+    assert!(handle.parts().core.publish_settlement(second_candidate).is_err());
     assert!(Arc::ptr_eq(&first, &handle.snapshot().settlement.unwrap()));
     assert_eq!(first.status, SettlementStatus::Transferred);
 }
@@ -272,10 +251,7 @@ fn test_outcome_and_settlement_are_independent_facts() {
 
     assert!(slot.publish(OperationOutcome::Failed(())).is_ok());
     assert_eq!(handle.snapshot().outcome, OutcomeAvailability::Available);
-    assert_eq!(
-        handle.snapshot().settlement.unwrap().status,
-        SettlementStatus::Released
-    );
+    assert_eq!(handle.snapshot().settlement.unwrap().status, SettlementStatus::Released);
 }
 
 #[test]
@@ -303,10 +279,7 @@ fn test_observer_conversion_and_resource_progress_keep_the_untyped_core() {
         .core
         .update_resource_progress(Some(ResourceProgress::WaitingForUsers));
     handle.parts().core.notify_change();
-    assert_eq!(
-        observer.snapshot().resources,
-        Some(ResourceProgress::WaitingForUsers)
-    );
+    assert_eq!(observer.snapshot().resources, Some(ResourceProgress::WaitingForUsers));
 }
 
 #[test]
@@ -328,11 +301,7 @@ fn test_async_settlement_deadline_only_limits_observation() {
             self.0
         }
 
-        fn register_deadline(
-            &self,
-            _at: MonotonicTime,
-            _wake: Waker,
-        ) -> Box<dyn TimerRegistration> {
+        fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
             Box::new(NoopTimer)
         }
     }
@@ -368,15 +337,9 @@ fn test_outcome_delivery_hook_notifies_take_and_discard_once() {
     let observed = Arc::clone(&deliveries);
     slot.set_delivery_hook(move |delivery| observed.lock().unwrap().push(delivery));
     slot.publish(OperationOutcome::Succeeded(7)).unwrap();
-    assert!(matches!(
-        slot.take_if_ready(),
-        Ok(Some(OperationOutcome::Succeeded(7)))
-    ));
+    assert!(matches!(slot.take_if_ready(), Ok(Some(OperationOutcome::Succeeded(7)))));
     slot.discard();
-    assert_eq!(
-        *deliveries.lock().unwrap(),
-        vec![OutcomeDelivery::Delivered]
-    );
+    assert_eq!(*deliveries.lock().unwrap(), vec![OutcomeDelivery::Delivered]);
 
     let discarded = OutcomeSlot::<u8, ()>::new(OperationCore::new(OperationId::new_unique()));
     let events = Arc::new(std::sync::Mutex::new(Vec::new()));

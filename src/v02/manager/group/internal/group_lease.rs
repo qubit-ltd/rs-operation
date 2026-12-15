@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
+
 use qubit_atomic::Atomic;
 
 use super::super::GroupPermit;

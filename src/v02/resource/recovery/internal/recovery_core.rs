@@ -481,13 +481,14 @@ impl RecoveryCore {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::error::Error;
     use std::fmt::Display;
     use std::fmt::Formatter;
     use std::future::ready;
     use std::sync::Arc;
     use std::sync::Weak;
+
+    use qubit_atomic::Atomic;
 
     use super::RecoveryCore;
     use crate::v02::report::CleanupFailure;
@@ -886,8 +887,7 @@ mod tests {
     impl Drop for LockCheckingError {
         fn drop(&mut self) {
             let lock_was_available = self.core.upgrade().is_some_and(|core| core.state.try_lock().is_ok());
-            self.lock_was_available_on_drop
-                .store_seq_cst(lock_was_available);
+            self.lock_was_available_on_drop.store_seq_cst(lock_was_available);
         }
     }
 

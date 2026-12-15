@@ -505,7 +505,6 @@ fn progress_rank(progress: ResourceProgress) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::Atomic;
     use std::future::Future;
     use std::sync::Condvar;
     use std::sync::Mutex;
@@ -515,6 +514,8 @@ mod tests {
     use std::task::Wake;
     use std::task::Waker;
     use std::time::Duration;
+
+    use qubit_atomic::Atomic;
 
     use super::ScopeCompletion;
     use crate::v02::report::CleanupEvidence;

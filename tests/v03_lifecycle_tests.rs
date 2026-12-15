@@ -132,14 +132,11 @@ impl OperationControl for External {
     }
     fn snapshot(&self) -> ChildSnapshot {
         let operation_id = self.id.lock().unwrap().expect("bound");
-        let outcome = self
-            .outcome_published
-            .load_seq_cst()
-            .then(|| ChildOutcomeSummary {
-                operation_id,
-                kind: ChildOutcomeKind::Succeeded,
-                summary: DiagnosticSummary::new("worker completed successfully"),
-            });
+        let outcome = self.outcome_published.load_seq_cst().then(|| ChildOutcomeSummary {
+            operation_id,
+            kind: ChildOutcomeKind::Succeeded,
+            summary: DiagnosticSummary::new("worker completed successfully"),
+        });
         ChildSnapshot {
             operation_id,
             execution: match self.phase.load_seq_cst() {
