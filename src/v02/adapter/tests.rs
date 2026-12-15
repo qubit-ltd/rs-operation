@@ -49,6 +49,27 @@ use crate::v02::resource::cleanup_port::CleanupDispatchPermit;
 use crate::v02::resource::cleanup_port::CleanupJob;
 use crate::v02::resource::cleanup_port::CleanupQueueError;
 
+struct AdapterWakeProbe(Arc<Atomic<usize>>, bool);
+
+impl Wake for AdapterWakeProbe {
+    fn wake(self: Arc<Self>) {
+        self.0.seq_cst().fetch_add(1_usize);
+        assert!(!self.1, "waker probe");
+    }
+}
+
+#[test]
+fn test_wake_all_isolates_panicking_wakers() {
+    let count = Arc::new(Atomic::<usize>::new(0));
+    let waiters = vec![
+        Waker::from(Arc::new(AdapterWakeProbe(Arc::clone(&count), true))),
+        Waker::from(Arc::new(AdapterWakeProbe(Arc::clone(&count), false))),
+    ];
+
+    super::internal::wake_all(waiters);
+    assert_eq!(count.load_seq_cst(), 2);
+}
+
 #[derive(Default)]
 struct Gate {
     state: Mutex<(bool, bool)>,
