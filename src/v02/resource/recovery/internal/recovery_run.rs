@@ -189,7 +189,7 @@ impl Drop for RecoveryRun {
             }
         };
         if changed {
-            self.core.notify_terminal(false);
+            self.core.notify_terminal(true);
         }
         self.release_run_references();
     }

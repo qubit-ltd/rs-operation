@@ -674,6 +674,54 @@ fn test_recovery_blocks_shutdown_until_signed_transfer() {
 }
 
 #[test]
+fn test_dropped_retry_attempt_keeps_manager_and_group_recovery_until_transfer() {
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let group = manager.group(GroupOptions { capacity: 1 }).unwrap();
+    let resource_id = Arc::new(Mutex::new(None));
+    let body_resource_id = Arc::clone(&resource_id);
+    let completion = group
+        .run_and_settle(OperationOptions::default(), move |scope| {
+            let resources = scope.resource_scope(ResourceScopeOptions { capacity: 1 }).unwrap();
+            let resource = resources
+                .manage_with(19usize, Arc::new(FailingCleanup(Arc::clone(&body_resource_id))))
+                .unwrap();
+            *body_resource_id.lock().unwrap() = Some(resource.id());
+            drop(resource);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    let recovery = completion.settlement.recoveries[0].clone();
+    let attempt = recovery.try_retry().unwrap();
+    drop(attempt);
+
+    assert_eq!(recovery.snapshot().phase, RecoveryPhase::Unconfirmed);
+    assert!(matches!(
+        recovery.try_retry(),
+        Err(qubit_operation::RetryError::ExecutorUnavailable)
+    ));
+    let shutdown = manager.request_shutdown(ShutdownMode::Drain);
+    let manager_snapshot = shutdown.snapshot();
+    assert_eq!(manager_snapshot.recovery_groups, 1);
+    assert_eq!(manager_snapshot.unconfirmed_users, 1);
+    assert_eq!(
+        group.request_shutdown(ShutdownMode::Drain).snapshot().recovery_groups,
+        1
+    );
+    assert!(group.recovery_handles_snapshot().contains(&recovery));
+
+    assert!(matches!(
+        shutdown.wait_for(Duration::ZERO).unwrap(),
+        ShutdownWait::Pending(snapshot) if snapshot.recovery_groups == 1
+    ));
+    let store = RecoveryStore::new(RecoveryStoreOptions::default()).unwrap();
+    recovery.transfer_to(&store).unwrap();
+    assert!(matches!(
+        shutdown.wait_for(Duration::from_secs(2)).unwrap(),
+        ShutdownWait::Completed(report) if report.snapshot.recovery_groups == 0
+    ));
+}
+
+#[test]
 fn test_shutdown_can_upgrade_not_reopen() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let drain = manager.request_shutdown(ShutdownMode::Drain);
