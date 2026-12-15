@@ -47,6 +47,25 @@ def main() -> int:
             print(f"  {path}")
         print("run ./update-infra.sh to restore the upstream versions", file=sys.stderr)
         return 1
+    if ".infra/tools/defaults.toml" in snapshot.get("files", {}):
+        sys.dont_write_bytecode = True
+        from project_toolchain import DEFAULTS, project_version_updates
+
+        def read(target: str) -> bytes | None:
+            path = root / target
+            if not path.is_symlink() and not path.exists():
+                return None
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"expected regular file: {target}")
+            return path.read_bytes()
+
+        try:
+            updates = project_version_updates(root, read(DEFAULTS), read, root / ".infra/vendor")
+            if updates:
+                raise ValueError("Rust version differs from the shared build toolchain: " + ", ".join(updates))
+        except (OSError, ValueError) as error:
+            print(f"{error}; run ./update-infra.sh", file=sys.stderr)
+            return 1
     print("managed bootstrap files match the installed upstream snapshot")
     return 0
 

@@ -593,8 +593,9 @@ mod tests {
                 (true, demo)
             }
             Err(_) => {
-                // The pre-fix wait needs a value in the consumed slot to escape. Restore
-                // one only to let that implementation clean up its thread before failing.
+                // The pre-fix wait needs a value in the consumed slot to
+                // escape. Restore one only to let that implementation clean up
+                // its thread before failing.
                 cleanup_tx.send(true).expect("cleanup worker is available");
                 let demo = done_rx
                     .recv_timeout(Duration::from_secs(2))

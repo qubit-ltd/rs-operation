@@ -286,7 +286,8 @@ mod tests {
         waker.wake_by_ref();
         #[allow(clippy::waker_clone_wake)]
         {
-            // Exercise the consuming RawWaker callback separately from wake_by_ref.
+            // Exercise the consuming RawWaker callback separately from
+            // wake_by_ref.
             waker.clone().wake();
         }
         drop(signal);

@@ -140,7 +140,8 @@ mod tests {
     }
 
     unsafe fn clone_waker(data: *const ()) -> RawWaker {
-        // SAFETY: the RawWaker vtable receives the live Arc pointer installed below.
+        // SAFETY: the RawWaker vtable receives the live Arc pointer installed
+        // below.
         let arc = std::mem::ManuallyDrop::new(unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) });
         arc.check();
         let cloned = Arc::clone(&arc);
@@ -148,19 +149,22 @@ mod tests {
     }
 
     unsafe fn wake_waker(data: *const ()) {
-        // SAFETY: wake consumes one pointer previously produced by Arc::into_raw.
+        // SAFETY: wake consumes one pointer previously produced by
+        // Arc::into_raw.
         let arc = unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) };
         arc.check();
     }
 
     unsafe fn wake_by_ref_waker(data: *const ()) {
-        // SAFETY: by-ref wake borrows the live pointer installed in the RawWaker.
+        // SAFETY: by-ref wake borrows the live pointer installed in the
+        // RawWaker.
         let arc = std::mem::ManuallyDrop::new(unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) });
         arc.check();
     }
 
     unsafe fn drop_waker(data: *const ()) {
-        // SAFETY: drop consumes one pointer previously produced by Arc::into_raw.
+        // SAFETY: drop consumes one pointer previously produced by
+        // Arc::into_raw.
         let arc = unsafe { Arc::<ReentrantWaker>::from_raw(data.cast()) };
         arc.check();
     }
