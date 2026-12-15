@@ -140,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### 4.2 异步请求入口
 
-下面是独立的集成函数，可放在请求服务模块；调用方在自己的异步运行时中 await 它。传入 `manager.as_async()` 得到的视图，实际操作 future 由管理器异步执行器驱动。它与前述同步示例采用相同的输入和结果判定。
+下面是独立的集成函数，可放在请求服务模块；调用方在自己的异步运行时中 await 它。传入 `manager.as_async()` 得到的视图，实际操作 future 由管理器异步执行器驱动。它与前述同步示例采用相同的输入和结果判定。父级视图可用 `AsyncOperationManager::try_submit_external_as_child` 接纳 prepared 外部操作为子操作：复用父级已持有、且属于其现有 group 的准入槽位；新附加的 group 仍需自己的准入容量。root 视图、已结束父级或已取消 group 会拒绝提交并返还原 prepared 操作。
 
 ```rust
 use qubit_operation::{AsyncOperationManager, OperationOptions, OperationOutcome};
@@ -171,12 +171,12 @@ handle 是唯一 typed 接收端。`wait_outcome` 或 `try_take_outcome` 取走 
 | --- | --- |
 | `Succeeded(T)` | 使用结果，但仍检查结算。 |
 | `Failed(E)` | 处理业务错误，并安排结算观察。 |
-同步与异步路径采用统一终态优先级：Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded。
-
 | `ChildFailed` | 查看必需子任务失败摘要及父子策略。 |
 | `Stopped` | 根据停止原因结束业务流程，继续等待实际释放。 |
 | `Panicked` | 记录 panic 摘要；不据此推断清理完成。 |
 | `ExecutionFailed` | 检查执行器或外部适配器协议故障。 |
+
+同步与异步路径采用统一终态优先级：Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded。
 
 `observer()` 创建额外只读观察者，不取走结果。`into_async()` / `into_sync()` 转移唯一接收端而不取消。`into_observer()` 丢弃 typed 结果但不请求停止；直接 drop 未结束操作的 handle 则请求用户取消并丢弃结果。需要持续后台观察时应明确保留 handle 或 observer。
 
@@ -203,6 +203,8 @@ handle 和 scope 的 `request_stop` 返回 `Accepted`、`AlreadyRequested` 或 `
 父业务结果在操作体结束且所有 Required 子操作结果就绪后才发布；Optional 子操作不阻塞这道结果门控，但仍参与父结算。
 
 父闭包返回不等于父操作可立即结算。框架继续等待其生命周期所需的子结果、输入释放和子结算；应用也应消费或丢弃子 handle 的结果，防止长期占用结果或路径容量。不要为了“让框架接管”而直接丢弃未结束的子 handle，这会请求取消。
+
+`OperationGroup::unsettled_operation_count` 返回已接纳但尚未完成结算的 group 提交数，也包括尚未登记为 operation scope 的提交预留。结算完成后计数归零，即使 typed 结果仍未被观察。
 
 scope 不是可 clone 的长期提交许可。`scope.manager()` 视图保留父目标但不会延长父 scope 的开放时间；父 scope 结束后不能继续提交。组合场景中应先完成子任务接纳，再退出父操作体。
 
@@ -252,6 +254,8 @@ pub async fn inspect_with_child(manager: &AsyncOperationManager, bytes: Vec<u8>)
 `ResourceKey<T>` 是带 scope 和 generation 的查找键，不持有资源。`get_resource` 会校验 scope、类型和代次；关闭 scope 后，现存引用仍可读，但不能把旧键当作重新开放查找或复活资源的能力。引用保证资源存在，不保证 scope 接受新工作。
 
 ### 7.2 必须先确保容量才能创建
+
+`OperationResourceAuthority` 是可 clone 的弱能力，可在可能不执行 I/O 的分层之间传递，用于预留操作资源容量。通过 `OperationScope::resource_authority()` 获取，并仅在需要登记时调用 `reserve_resource()`。弱能力不会延长操作生命周期；scope 结束后预留返回 `ScopeEnded`，停止或容量限制也可能拒绝登记。
 
 先调用 `reserve_resource()`，创建成功后再 `commit`。下面是独立的操作辅助函数，可在第 3 节闭包中替换直接 `manage`。示例用内存分配代表创建阶段：
 
@@ -445,7 +449,9 @@ pub fn retained_tree_released(report: &SettlementReport) -> bool {
 
 ### 11.2 重试与移交
 
-清理失败后，保留报告给出的 `RecoveryHandle`。clone 共享同一组恢复状态；不是第二次独立清理。`try_retry()` 只接纳尝试，必须保留返回的 attempt 并调用等待方法推进。下面两个独立函数分别展示直接重试一次和移交后从 store 重试：
+清理失败后，`SettlementReport::recoveries` 暴露报告保留的恢复 handle（受明细上限影响）；`OperationGroup::recovery_handles_snapshot` 返回该 group 当前全部未解决恢复 handle 的新快照，按恢复身份去重并包含后代。需要 group 当前完整恢复账本时使用此快照。
+
+保留报告给出的 `RecoveryHandle`。clone 共享同一组恢复状态；不是第二次独立清理。`try_retry()` 只接纳尝试，必须保留返回的 attempt 并调用等待方法推进。下面两个独立函数分别展示直接重试一次和移交后从 store 重试：
 
 ```rust
 use qubit_operation::{RecoveryHandle, RecoveryPhase, RecoveryStore};

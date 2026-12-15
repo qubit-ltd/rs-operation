@@ -140,7 +140,7 @@ Admission failure differs from `OperationOutcome::Failed(E)`: the former did not
 
 ### 4.2 An async request entry point
 
-This standalone integration function can live in the request-service module. Await it from your async runtime and pass the view returned by `manager.as_async()`. The manager's async executor drives the operation future. Inputs and result decisions match the sync example.
+This standalone integration function can live in the request-service module. Await it from your async runtime and pass the view returned by `manager.as_async()`. The manager's async executor drives the operation future. Inputs and result decisions match the sync example. A parent-scoped view can use `AsyncOperationManager::try_submit_external_as_child` to admit a prepared external operation as a child; it reuses capacity already held for groups owned by that parent, while newly attached groups still need their own admission capacity. A root view, ended parent, or cancelled group rejects and returns the original prepared operation.
 
 ```rust
 use qubit_operation::{AsyncOperationManager, OperationOptions, OperationOutcome};
@@ -171,12 +171,12 @@ The handle is the unique typed receiver. `wait_outcome` or `try_take_outcome` re
 | --- | --- |
 | `Succeeded(T)` | Use the value and still inspect settlement. |
 | `Failed(E)` | Handle the business error and arrange settlement observation. |
-Sync and async paths use the same final outcome priority: Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded.
-
 | `ChildFailed` | Inspect the required-child summary and parent policy. |
 | `Stopped` | End the business flow according to the reason and keep tracking release. |
 | `Panicked` | Record the panic summary without assuming cleanup completed. |
 | `ExecutionFailed` | Investigate the executor or external-adapter protocol failure. |
+
+Sync and async paths use the same final outcome priority: Panicked > ExecutionFailed > ChildFailed > Stopped > Failed / Succeeded.
 
 `observer()` creates another read-only monitor without taking the result. `into_async()` / `into_sync()` transfer the unique receiver without cancelling. `into_observer()` discards the typed result without requesting stop. Dropping an unfinished operation's handle requests user cancellation and discards the result. Retain the appropriate handle or observer explicitly for ongoing background observation.
 
@@ -203,6 +203,8 @@ The child's `OperationOptions::requirement` selects whether it is required; the 
 The parent outcome is published after its body ends and every Required child outcome is ready. Optional children do not block this outcome gate but still participate in parent settlement.
 
 A returned parent body does not imply immediate parent settlement. The framework still tracks the child outcomes, input release, and settlement required by its lifecycle. Consume or explicitly discard child outcomes to avoid retaining result and path capacity. Do not drop unfinished child handles merely to “let the framework take over”: that requests cancellation.
+
+`OperationGroup::unsettled_operation_count` reports admitted group submissions whose settlement has not completed, including accepted reservations still in submission preflight and not yet registered as operation scopes. It reaches zero at settlement completion even if a typed outcome remains unobserved.
 
 A scope is not a cloneable, permanent submission permit. Its manager view retains the parent target without keeping that scope open. Admit children before leaving the parent body; later submissions through the retained view will be rejected.
 
@@ -252,6 +254,8 @@ Optional is appropriate for auxiliary work whose failure should not determine pa
 `ResourceKey<T>` carries scope and generation identity but does not retain the resource. `get_resource` validates scope, type, and generation. Existing references remain readable after scope closure, but an old key cannot reopen lookup or resurrect a resource. A reference keeps the value alive, not the scope open for more work.
 
 ### 7.2 Secure capacity before creation
+
+`OperationResourceAuthority` is a cloneable weak capability for reserving operation resource capacity across layers that may not perform I/O. Obtain it from `OperationScope::resource_authority()` and call `reserve_resource()` only when registration is needed. The weak authority does not keep the operation alive; reservation fails with `ScopeEnded` after its scope is gone, and can also fail when stop or capacity limits reject registration.
 
 Call `reserve_resource()` before creating the value, then `commit` after creation succeeds. This independent operation helper can replace direct `manage` in the section 3 body; memory allocation stands in for application resource creation:
 
@@ -444,6 +448,8 @@ This is not a complete audit proof: other details may be truncated, and external
 For `children`, `cleanup_failures`, `resource_reports`, `transfers`, and `recoveries`, inspect details together with total and truncated fields. Check overflow for effects as well. An empty array need not mean no events occurred. Published reports are stable, not live recovery views; use new handle/store snapshots for later progress.
 
 ### 11.2 Retry or hand off responsibility
+
+`SettlementReport::recoveries` exposes retained recovery handles (subject to the report detail limit); `OperationGroup::recovery_handles_snapshot` provides a fresh identity-deduplicated snapshot of all unresolved handles currently owned by that group, including descendants. Use the group snapshot when a complete current group ledger is needed.
 
 Keep the `RecoveryHandle` supplied by the report. Clones share one recovery group rather than create independent cleanup. `try_retry()` admits an attempt; retain it and drive its wait method. These independent helpers demonstrate one direct retry and transfer followed by a store retry:
 

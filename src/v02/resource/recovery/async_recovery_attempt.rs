@@ -15,13 +15,13 @@ use crate::v02::resource::recovery::RecoveryAttempt;
 ///
 /// # Examples
 ///
-/// A recovery handle is delivered in a resource-scope report. Convert its
-/// admitted retry to an asynchronous observer to await it without blocking:
+/// A recovery handle is available from `SettlementReport::recoveries`. Convert
+/// its admitted retry to an asynchronous observer to await it without blocking:
 ///
 /// ```
-/// use qubit_operation::ResourceScopeReport;
+/// use qubit_operation::SettlementReport;
 ///
-/// async fn observe_recovery(report: &ResourceScopeReport) {
+/// async fn observe_recovery(report: &SettlementReport) {
 ///     let Some(handle) = report.recoveries.first() else {
 ///         return;
 ///     };
