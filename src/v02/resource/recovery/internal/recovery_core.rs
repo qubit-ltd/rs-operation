@@ -228,29 +228,42 @@ impl RecoveryCore {
         if let Some(route) = route {
             return route(self.id);
         }
-        let executor = lock(&self.executor).clone();
-        let permit = match executor.as_ref() {
-            Some(executor) => Some(
-                executor
-                    .reserve_async()
-                    .map_err(|_| crate::v02::report::RetryError::NoCapacity)?,
-            ),
-            None => None,
-        };
-        let (generation, payload, action) = {
+        self.try_retry_with_executor(false, lock(&self.executor).clone())
+    }
+
+    /// Atomically reserves execution capacity and starts a retry.
+    ///
+    /// # Parameters
+    ///
+    /// * `allow_transferred` — Whether a store-owned group may be retried.
+    /// * `executor` — Optional executor whose slot is reserved before
+    ///   transition.
+    pub(in crate::v02::resource::recovery) fn try_retry_with_executor(
+        self: &Arc<Self>,
+        allow_transferred: bool,
+        executor: Option<Arc<crate::v02::executor::CleanupExecutor>>,
+    ) -> Result<RecoveryAttempt, crate::v02::report::RetryError> {
+        let (generation, payload, action, permit) = {
             let mut state = lock(&self.state);
             match state.phase {
                 RecoveryPhase::Running => {
                     return Err(crate::v02::report::RetryError::AlreadyRunning);
                 }
-                RecoveryPhase::Resolved | RecoveryPhase::Transferred => {
+                RecoveryPhase::Resolved => {
                     return Err(crate::v02::report::RetryError::AlreadyResolved);
                 }
+                RecoveryPhase::Transferred if !allow_transferred => {
+                    return Err(crate::v02::report::RetryError::AlreadyResolved);
+                }
+                RecoveryPhase::Transferred => {}
                 RecoveryPhase::Pending | RecoveryPhase::Unconfirmed => {
                     if state.retry_disabled {
                         return Err(crate::v02::report::RetryError::ExecutorUnavailable);
                     }
                 }
+            }
+            if state.retry_disabled {
+                return Err(crate::v02::report::RetryError::ExecutorUnavailable);
             }
             let payload = state
                 .payload
@@ -262,10 +275,17 @@ impl RecoveryCore {
                 .as_ref()
                 .cloned()
                 .ok_or(crate::v02::report::RetryError::ExecutorUnavailable)?;
+            let permit = match executor.as_ref() {
+                Some(executor) => Some(executor.reserve_async().map_err(|error| match error {
+                    crate::v02::executor::ExecutorError::Closed => crate::v02::report::RetryError::ExecutorUnavailable,
+                    crate::v02::executor::ExecutorError::Full => crate::v02::report::RetryError::NoCapacity,
+                })?),
+                None => None,
+            };
             state.phase = RecoveryPhase::Running;
             state.attempts += 1;
             state.generation = state.generation.wrapping_add(1);
-            (state.generation, payload, action)
+            (state.generation, payload, action, permit)
         };
         Ok(RecoveryAttempt {
             core: Arc::clone(self),
@@ -397,6 +417,11 @@ impl RecoveryCore {
         true
     }
 
+    /// Returns whether this group has permanently transferred to a store.
+    pub(crate) fn is_store_owned(&self) -> bool {
+        lock(&self.state).store_owned
+    }
+
     /// Registers the callback that observes store membership changes.
     ///
     /// # Parameters
@@ -427,31 +452,6 @@ impl RecoveryCore {
     /// Pending and unconfirmed phases remain unchanged. This method never
     /// clears the permanent store ownership marker.
     ///
-    /// # Parameters
-    ///
-    /// * `self` — recovery group whose retry phase is being prepared.
-    ///
-    /// # Returns
-    ///
-    /// `Ok(())` after preparing the retry phase.
-    ///
-    /// # Errors
-    ///
-    /// Returns `AlreadyRunning` or `AlreadyResolved` if the group cannot be
-    /// restored in its current phase.
-    pub(in crate::v02::resource::recovery) fn restore_from_store(&self) -> Result<(), crate::v02::report::RetryError> {
-        let mut state = lock(&self.state);
-        match state.phase {
-            RecoveryPhase::Transferred => {
-                state.phase = RecoveryPhase::Pending;
-                Ok(())
-            }
-            RecoveryPhase::Pending | RecoveryPhase::Unconfirmed => Ok(()),
-            RecoveryPhase::Running => Err(crate::v02::report::RetryError::AlreadyRunning),
-            RecoveryPhase::Resolved => Err(crate::v02::report::RetryError::AlreadyResolved),
-        }
-    }
-
     /// Returns the stable identity shared by handles and recovery reports.
     ///
     /// # Parameters
@@ -636,10 +636,10 @@ mod tests {
 
         assert!(core.mark_transferred());
         assert_eq!(core.snapshot().failures_total, usize::MAX);
-        core.restore_from_store().expect("transfer should restore");
+        let attempt = core
+            .try_retry_with_executor(true, None)
+            .expect("retry should be admitted");
         assert_eq!(core.snapshot().last_failures.len(), 1);
-
-        let attempt = core.try_retry().expect("retry should be admitted");
         attempt.finish(Ok(()));
         let resolved = core.snapshot();
         assert!(resolved.last_failures.is_empty());
@@ -686,8 +686,10 @@ mod tests {
         let store_owned = Arc::new(RecoveryCore::new(vec![resource_id], Arc::new(()), Arc::new(NoopAction)));
         assert!(store_owned.mark_transferred());
         assert!(!store_owned.is_scope_owned(), "store acceptance ends scope ownership");
-        store_owned.restore_from_store().unwrap();
-        assert_eq!(store_owned.snapshot().phase, crate::v02::report::RecoveryPhase::Pending);
+        assert_eq!(
+            store_owned.snapshot().phase,
+            crate::v02::report::RecoveryPhase::Transferred
+        );
         assert!(
             !store_owned.is_scope_owned(),
             "store-owned retry phases remain outside the scope ledger"

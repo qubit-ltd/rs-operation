@@ -605,6 +605,18 @@ mod tests {
     }
 
     #[test]
+    fn test_retry_after_store_drop_reports_executor_unavailable() {
+        let handle = super::RecoveryHandle::new(group());
+        let store = super::RecoveryStore::new(super::RecoveryStoreOptions::default()).unwrap();
+        handle.transfer_to(&store).unwrap();
+        drop(store);
+        assert!(matches!(
+            handle.try_retry(),
+            Err(crate::v02::report::RetryError::ExecutorUnavailable)
+        ));
+    }
+
+    #[test]
     fn test_async_recovery_attempt_waits_on_shared_retry() {
         let group = group();
         let attempt = group.try_retry().unwrap();
