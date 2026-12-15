@@ -50,6 +50,7 @@ impl CleanupExecutor {
     /// # Errors
     ///
     /// Returns an error if either executor cannot be created.
+    #[cfg(test)]
     pub(crate) fn new(
         blocking_options: ThreadPoolExecutorOptions,
         async_options: PortableExecutorOptions,
@@ -87,32 +88,22 @@ impl CleanupExecutor {
 
     /// Reserves bounded capacity before removing a resource owner.
     pub(crate) fn reserve_drop(&self) -> Result<CleanupPermit, ExecutorError> {
+        let permit = self.blocking.reserve()?;
         let concurrency = self.concurrency.try_acquire()?;
-        match self.blocking.reserve() {
-            Ok(permit) => Ok(CleanupPermit {
-                permit,
-                concurrency: Some(concurrency),
-            }),
-            Err(error) => {
-                drop(concurrency);
-                Err(error)
-            }
-        }
+        Ok(CleanupPermit {
+            permit,
+            concurrency: Some(concurrency),
+        })
     }
 
     /// Reserves a slot for asynchronous cleanup without polling user code.
     pub(crate) fn reserve_async(&self) -> Result<CleanupAsyncPermit, ExecutorError> {
+        let executor = self.asynchronous.reserve()?;
         let concurrency: CleanupConcurrencyPermit = self.concurrency.try_acquire()?;
-        match self.asynchronous.reserve() {
-            Ok(executor) => Ok(CleanupAsyncPermit {
-                executor,
-                concurrency: Some(concurrency),
-            }),
-            Err(error) => {
-                drop(concurrency);
-                Err(error)
-            }
-        }
+        Ok(CleanupAsyncPermit {
+            executor,
+            concurrency: Some(concurrency),
+        })
     }
 
     /// Starts worker threads that poll scheduled asynchronous cleanup futures.

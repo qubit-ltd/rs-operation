@@ -774,6 +774,24 @@ mod tests {
     }
 
     #[test]
+    fn test_cleanup_executor_closed_state_precedes_full_concurrency() {
+        let executor = CleanupExecutor::new_with_concurrency(
+            options(1, 1),
+            PortableExecutorOptions {
+                worker_count: 1,
+                task_capacity: 1,
+                ..PortableExecutorOptions::default()
+            },
+            1,
+        )
+        .unwrap();
+        let permit = executor.reserve_async().unwrap();
+        executor.close_admission();
+        assert!(matches!(executor.reserve_async(), Err(ExecutorError::Closed)));
+        drop(permit);
+    }
+
+    #[test]
     fn test_dropped_public_handle_does_not_join() {
         let pool = ThreadPoolExecutor::new(options(1, 1)).unwrap();
         let gate = Arc::new(Gate::new());
