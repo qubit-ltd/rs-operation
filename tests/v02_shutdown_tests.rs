@@ -77,7 +77,7 @@ fn test_root_capacity_wait_is_interrupted_by_drain_and_cancel() {
             async { Ok::<_, ()>(()) }
         };
         let async_manager = manager.as_async();
-        let mut waiting = Box::pin(async_manager.submit(OperationOptions::default(), body));
+        let mut waiting = std::pin::pin!(async_manager.submit(OperationOptions::default(), body));
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
         assert!(matches!(waiting.as_mut().poll(&mut context), std::task::Poll::Pending));
 

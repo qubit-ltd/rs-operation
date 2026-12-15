@@ -70,7 +70,7 @@ fn test_async_group_submit_waits_without_immediate_retry_when_group_is_full() {
     started_rx.recv().unwrap();
 
     let async_group = group.as_async();
-    let mut waiting = Box::pin(async_group.submit(OperationOptions::default(), |_| async { Ok::<_, ()>(()) }));
+    let mut waiting = std::pin::pin!(async_group.submit(OperationOptions::default(), |_| async { Ok::<_, ()>(()) }));
     let mut context = Context::from_waker(std::task::Waker::noop());
     assert!(matches!(waiting.as_mut().poll(&mut context), std::task::Poll::Pending));
 
@@ -100,7 +100,7 @@ fn test_group_close_interrupts_a_capacity_waiter() {
 
     let async_group = group.as_async();
     let body_owner = std::sync::Arc::new(());
-    let mut waiting = Box::pin(async_group.submit(OperationOptions::default(), move |_| {
+    let mut waiting = std::pin::pin!(async_group.submit(OperationOptions::default(), move |_| {
         let _ = &body_owner;
         async { Ok::<_, ()>(()) }
     }));

@@ -148,8 +148,8 @@ mod tests {
         let second_wakes = Arc::new(Atomic::<usize>::new(0));
         let first_waker = Waker::from(Arc::new(CountWake(Arc::clone(&first_wakes))));
         let second_waker = Waker::from(Arc::new(CountWake(Arc::clone(&second_wakes))));
-        let mut first = Box::pin(wait_attempt_async(&observation));
-        let mut second = Box::pin(wait_attempt_async(&observation));
+        let mut first = std::pin::pin!(wait_attempt_async(&observation));
+        let mut second = std::pin::pin!(wait_attempt_async(&observation));
         assert!(matches!(
             first.as_mut().poll(&mut Context::from_waker(&first_waker)),
             Poll::Pending
@@ -180,7 +180,7 @@ mod tests {
             observation.report.lock().unwrap().as_ref().unwrap().recovery.attempts,
             1
         );
-        let mut late = Box::pin(wait_attempt_async(&observation));
+        let mut late = std::pin::pin!(wait_attempt_async(&observation));
         assert!(matches!(
             late.as_mut().poll(&mut Context::from_waker(&first_waker)),
             Poll::Ready(_)
@@ -206,7 +206,7 @@ mod tests {
         drop(waiter);
         assert_eq!(observation.changed.waiter_count(), 0);
 
-        let mut replacement = Box::pin(wait_attempt_async(&observation));
+        let mut replacement = std::pin::pin!(wait_attempt_async(&observation));
         assert!(matches!(
             replacement.as_mut().poll(&mut Context::from_waker(&old_waker)),
             Poll::Pending
@@ -227,7 +227,7 @@ mod tests {
         let waker = Waker::from(Arc::new(CallbackWake(Box::new(move || {
             assert!(callback_observation.report.try_lock().is_ok());
         }))));
-        let mut waiter = Box::pin(wait_attempt_async(&observation));
+        let mut waiter = std::pin::pin!(wait_attempt_async(&observation));
         assert!(matches!(
             waiter.as_mut().poll(&mut Context::from_waker(&waker)),
             Poll::Pending

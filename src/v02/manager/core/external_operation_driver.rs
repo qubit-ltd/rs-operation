@@ -612,7 +612,7 @@ mod tests {
         adapter
             .bind(id)
             .expect("external bind preflight succeeds before driver starts");
-        let mut driver = Box::pin(drive_external(
+        let mut driver = std::pin::pin!(drive_external(
             scope,
             Arc::clone(&adapter),
             bind_state,
@@ -724,7 +724,7 @@ mod tests {
             let published = Arc::clone(&published);
             move |outcome| *published.lock().unwrap() = Some(outcome)
         }))));
-        let mut driver = Box::pin(drive_external(
+        let mut driver = std::pin::pin!(drive_external(
             scope,
             Arc::clone(&adapter),
             Arc::new(Mutex::new(Some(Ok(())))),
@@ -791,7 +791,7 @@ mod tests {
             let published = Arc::clone(&published);
             move |outcome| *published.lock().unwrap() = Some(outcome)
         }))));
-        let mut driver = Box::pin(drive_external(
+        let mut driver = std::pin::pin!(drive_external(
             scope,
             Arc::clone(&adapter),
             Arc::new(Mutex::new(Some(Ok(())))),

@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(group.snapshot().active_operations, 0);
         assert_eq!(group.as_sync().capacity(), 2);
 
-        let mut submit = Box::pin(group.submit(OperationOptions::default(), |_| async { Ok::<_, ()>(11usize) }));
+        let mut submit = std::pin::pin!(group.submit(OperationOptions::default(), |_| async { Ok::<_, ()>(11usize) }));
         let operation = match poll_once(submit.as_mut()) {
             Poll::Ready(Ok(operation)) => operation,
             _ => panic!("uncontended group submission should complete immediately"),
@@ -363,20 +363,20 @@ mod tests {
             OperationOutcome::Succeeded(11)
         ));
 
-        let mut run = Box::pin(group.run(OperationOptions::default(), |_| async { Ok::<_, ()>(13usize) }));
+        let mut run = std::pin::pin!(group.run(OperationOptions::default(), |_| async { Ok::<_, ()>(13usize) }));
         assert!(matches!(
             block_on(run.as_mut()).unwrap(),
             OperationOutcome::Succeeded(13)
         ));
 
         let mut settled =
-            Box::pin(group.run_and_settle(OperationOptions::default(), |_| async { Ok::<_, ()>(17usize) }));
+            std::pin::pin!(group.run_and_settle(OperationOptions::default(), |_| async { Ok::<_, ()>(17usize) }));
         let completion = block_on(settled.as_mut()).unwrap();
         assert!(matches!(completion.outcome, OperationOutcome::Succeeded(17)));
         assert!(completion.settlement.all_released());
 
         let shutdown = group.request_shutdown(ShutdownMode::Drain);
-        let mut wait = Box::pin(shutdown.wait());
+        let mut wait = std::pin::pin!(shutdown.wait());
         assert_eq!(block_on(wait.as_mut()).unwrap().snapshot.active_operations, 0);
     }
 }

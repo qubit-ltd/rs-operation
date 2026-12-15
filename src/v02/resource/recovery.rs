@@ -224,8 +224,8 @@ mod tests {
         assert!(store.accept(Arc::clone(&core)).is_ok(), "store should accept group");
         let shutdown = store.request_shutdown();
         let attempt = store.try_retry(id).expect("store retry should be admitted");
-        let mut observer = Box::pin(attempt.wait_async());
-        let mut shutdown_observer = Box::pin(shutdown.wait_async());
+        let mut observer = std::pin::pin!(attempt.wait_async());
+        let mut shutdown_observer = std::pin::pin!(shutdown.wait_async());
         let attempt_wakes = Arc::new(Atomic::<usize>::new(0));
         let attempt_waker = Waker::from(Arc::new(WakeCounter(Arc::clone(&attempt_wakes))));
         let mut attempt_context = Context::from_waker(&attempt_waker);
@@ -524,7 +524,7 @@ mod tests {
         let driver_attempt = attempt.as_async();
         let observer_attempt = attempt.as_async();
         let mut driver = Box::pin(driver_attempt.wait());
-        let mut observer = Box::pin(observer_attempt.wait());
+        let mut observer = std::pin::pin!(observer_attempt.wait());
         let driver_waker = Waker::noop();
         let observer_waker = Waker::noop();
         let mut driver_context = Context::from_waker(driver_waker);
@@ -645,7 +645,7 @@ mod tests {
         let attempt = group.try_retry().unwrap();
         let first_async_attempt = attempt.as_async();
         let second_async_attempt = attempt.as_async();
-        let mut first_observer = Box::pin(first_async_attempt.wait());
+        let mut first_observer = std::pin::pin!(first_async_attempt.wait());
         let mut second_observer = Box::pin(second_async_attempt.wait());
         let mut context = Context::from_waker(Waker::noop());
         assert!(first_observer.as_mut().poll(&mut context).is_pending());
@@ -779,7 +779,7 @@ mod tests {
 
         gate.0.wait();
         let handle = store.request_shutdown();
-        let mut wait = Box::pin(handle.wait_async());
+        let mut wait = std::pin::pin!(handle.wait_async());
         let wake_count = Arc::new(WakeCount(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake_count));
         let mut context = Context::from_waker(&waker);
@@ -875,7 +875,7 @@ mod tests {
         let driver_attempt = attempt.as_async();
         let observer_attempt = attempt.as_async();
         let mut driver = Box::pin(driver_attempt.wait());
-        let mut observer = Box::pin(observer_attempt.wait());
+        let mut observer = std::pin::pin!(observer_attempt.wait());
         let driver_wake = Arc::new(CountWake(Atomic::<usize>::new(0)));
         let observer_wake = Arc::new(CountWake(Atomic::<usize>::new(0)));
         let driver_waker = Waker::from(Arc::clone(&driver_wake));

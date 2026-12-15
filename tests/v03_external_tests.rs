@@ -1314,7 +1314,7 @@ fn test_typed_result_waits_for_matching_summary_when_facts_arrive_out_of_order()
         || format!("{:?}", observer.snapshot()),
     );
     let mut async_handle = handle.into_async();
-    let mut outcome = Box::pin(async_handle.wait_outcome());
+    let mut outcome = std::pin::pin!(async_handle.wait_outcome());
     let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = Context::from_waker(&waker);
     assert!(
@@ -1623,7 +1623,7 @@ impl Wake for ThreadWake {
 fn block_on_bounded<F: Future>(future: F, stage: &str, snapshot: impl Fn() -> String) -> F::Output {
     let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = Context::from_waker(&waker);
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         match future.as_mut().poll(&mut context) {

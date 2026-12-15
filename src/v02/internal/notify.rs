@@ -94,7 +94,7 @@ mod tests {
             })
         };
         gate.wait_started();
-        let mut notified = Box::pin(notify.notified_since(generation));
+        let mut notified = std::pin::pin!(notify.notified_since(generation));
         let waker = Waker::noop();
         assert!(poll_once(notified.as_mut(), waker).is_pending());
         gate.release();
@@ -105,7 +105,7 @@ mod tests {
         // generation makes the future complete without requiring a wake.
         let old_generation = notify.generation();
         notify.notify_waiters();
-        let mut late = Box::pin(notify.notified_since(old_generation));
+        let mut late = std::pin::pin!(notify.notified_since(old_generation));
         assert!(poll_once(late.as_mut(), waker).is_ready());
     }
 

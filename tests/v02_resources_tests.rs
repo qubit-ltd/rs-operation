@@ -137,8 +137,8 @@ fn test_public_settlement_observers_survive_unconfirmed_progress_waker_panic() {
     }));
     let regular_wakes = Arc::new(Atomic::<usize>::new(0));
     let regular_waker = Waker::from(Arc::new(CountWake(Arc::clone(&regular_wakes))));
-    let mut panicking_wait = Box::pin(observer.wait_settlement());
-    let mut regular_wait = Box::pin(observer.wait_settlement());
+    let mut panicking_wait = std::pin::pin!(observer.wait_settlement());
+    let mut regular_wait = std::pin::pin!(observer.wait_settlement());
     assert!(matches!(
         panicking_wait.as_mut().poll(&mut Context::from_waker(&panic_waker)),
         Poll::Pending

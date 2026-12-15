@@ -264,7 +264,7 @@ mod tests {
 
         let root_pools = manager.root_pools();
         assert_eq!(root_pools.len(), 3);
-        let mut root_request = Box::pin(manager.root_admission_request().unwrap());
+        let mut root_request = std::pin::pin!(manager.root_admission_request().unwrap());
         let root_bundle = match poll(root_request.as_mut()) {
             Poll::Ready(Ok(bundle)) => bundle,
             _ => panic!("available root capacity should admit immediately"),
@@ -277,7 +277,7 @@ mod tests {
             manager.child_admission_pools(&scope).len(),
             scope.child_operation_pools.len() + 2
         );
-        let mut child_request = Box::pin(manager.child_admission_request(&scope).unwrap());
+        let mut child_request = std::pin::pin!(manager.child_admission_request(&scope).unwrap());
         assert!(matches!(poll(child_request.as_mut()), Poll::Ready(Ok(_))));
         let (child_bundle, outcome) = manager.child_lifecycle_permits(&scope).unwrap();
         assert!(!child_bundle.is_empty());

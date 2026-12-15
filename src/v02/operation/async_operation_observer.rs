@@ -351,7 +351,7 @@ mod tests {
     fn test_async_observer_waits_for_published_settlement() {
         let (observer, id) = make_observer(None);
         let expected = observer.core.publish_settlement(report(id)).unwrap();
-        let mut wait = Box::pin(observer.wait_settlement());
+        let mut wait = std::pin::pin!(observer.wait_settlement());
         match poll_once(wait.as_mut()) {
             Poll::Ready(actual) => assert!(Arc::ptr_eq(&actual, &expected)),
             Poll::Pending => panic!("published settlement should be immediately observable"),
@@ -362,7 +362,7 @@ mod tests {
     fn test_async_observer_deadline_errors_and_returns_pending_or_ready_state() {
         let (without_clock, id) = make_observer(None);
         let arbitrary = Deadline::at(MonotonicTime::new(ClockDomainId::new_unique(), 1));
-        let mut unavailable = Box::pin(without_clock.wait_settlement_until(arbitrary));
+        let mut unavailable = std::pin::pin!(without_clock.wait_settlement_until(arbitrary));
         assert!(matches!(
             poll_once(unavailable.as_mut()),
             Poll::Ready(Err(ObservationError::ClockUnavailable))
@@ -372,20 +372,20 @@ mod tests {
         let now = MonotonicTime::new(domain, 5);
         let (observed, observed_id) = make_observer(Some(Arc::new(FixedClock(now))));
         let mismatch = Deadline::at(MonotonicTime::new(ClockDomainId::new_unique(), 10));
-        let mut wrong_domain = Box::pin(observed.wait_settlement_until(mismatch));
+        let mut wrong_domain = std::pin::pin!(observed.wait_settlement_until(mismatch));
         assert!(matches!(
             poll_once(wrong_domain.as_mut()),
             Poll::Ready(Err(ObservationError::ClockDomainMismatch))
         ));
 
-        let mut elapsed = Box::pin(observed.wait_settlement_until(Deadline::at(now)));
+        let mut elapsed = std::pin::pin!(observed.wait_settlement_until(Deadline::at(now)));
         assert!(matches!(
             poll_once(elapsed.as_mut()),
             Poll::Ready(Ok(SettlementWait::Pending(snapshot))) if snapshot.operation_id == observed_id
         ));
 
         observed.core.publish_settlement(report(observed_id)).unwrap();
-        let mut ready = Box::pin(observed.wait_settlement_until(Deadline::at(now)));
+        let mut ready = std::pin::pin!(observed.wait_settlement_until(Deadline::at(now)));
         assert!(matches!(
             poll_once(ready.as_mut()),
             Poll::Ready(Ok(SettlementWait::Ready(_)))
@@ -400,7 +400,7 @@ mod tests {
         let deadline = MonotonicTime::new(domain, 10);
         let clock = Arc::new(AdvancingClock::new(start));
         let (observer, id) = make_observer(Some(clock.clone()));
-        let mut wait = Box::pin(observer.core.wait_settlement_until(Deadline::at(deadline)));
+        let mut wait = std::pin::pin!(observer.core.wait_settlement_until(Deadline::at(deadline)));
         let wake_a = Arc::new(CountWake::default());
         let wake_b = Arc::new(CountWake::default());
         let waker_a = Waker::from(Arc::clone(&wake_a));
@@ -442,7 +442,7 @@ mod tests {
         let deadline = MonotonicTime::new(domain, 10);
         let clock = Arc::new(AdvancingClock::new(start));
         let (observer, id) = make_observer(Some(clock.clone()));
-        let mut wait = Box::pin(observer.wait_settlement_until(Deadline::at(deadline)));
+        let mut wait = std::pin::pin!(observer.wait_settlement_until(Deadline::at(deadline)));
         let waker = Waker::noop();
         assert!(matches!(poll_once_with(wait.as_mut(), waker), Poll::Pending));
         observer.core.publish_settlement(report(id)).unwrap();
@@ -461,7 +461,7 @@ mod tests {
 
         let wrong_clock = Arc::new(AdvancingClock::new(start));
         let (wrong_observer, _) = make_observer(Some(wrong_clock.clone()));
-        let mut wrong_wait = Box::pin(wrong_observer.wait_settlement_until(Deadline::at(deadline)));
+        let mut wrong_wait = std::pin::pin!(wrong_observer.wait_settlement_until(Deadline::at(deadline)));
         assert!(matches!(poll_once_with(wrong_wait.as_mut(), waker), Poll::Pending));
         wrong_clock.advance_to(MonotonicTime::new(ClockDomainId::new_unique(), 6));
         assert!(matches!(
@@ -482,7 +482,7 @@ mod tests {
         let deadline = MonotonicTime::new(domain, 10);
         let clock = Arc::new(AdvancingClock::advancing_on_register(start));
         let (observer, id) = make_observer(Some(clock.clone()));
-        let mut wait = Box::pin(observer.wait_settlement_until(Deadline::at(deadline)));
+        let mut wait = std::pin::pin!(observer.wait_settlement_until(Deadline::at(deadline)));
         assert!(
             matches!(poll_once(wait.as_mut()), Poll::Ready(Ok(SettlementWait::Pending(snapshot))) if snapshot.operation_id == id)
         );

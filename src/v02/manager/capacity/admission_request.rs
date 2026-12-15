@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn test_empty_admission_request_completes_with_empty_bundle() {
-        let mut request = Box::pin(AdmissionRequest::new(Vec::new(), None).unwrap());
+        let mut request = std::pin::pin!(AdmissionRequest::new(Vec::new(), None).unwrap());
         match poll(request.as_mut()) {
             Poll::Ready(Ok(bundle)) => assert!(bundle.is_empty()),
             _ => panic!("an empty capacity request should complete immediately"),
@@ -196,7 +196,7 @@ mod tests {
     fn test_admission_request_repoll_unregisters_then_acquires_returned_capacity() {
         let pool = CapacityPool::new("repolled admission", 1);
         let held = pool.try_acquire().unwrap();
-        let mut request = Box::pin(AdmissionRequest::new(vec![pool.clone()], None).unwrap());
+        let mut request = std::pin::pin!(AdmissionRequest::new(vec![pool.clone()], None).unwrap());
         assert!(poll(request.as_mut()).is_pending());
         drop(held);
         assert!(matches!(poll(request.as_mut()), Poll::Ready(Ok(_))));

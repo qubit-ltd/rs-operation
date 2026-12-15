@@ -34,7 +34,7 @@ use super::thread_wake::ThreadWake;
 pub(in crate::v02::resource::recovery) fn block_on<F: Future>(future: F) -> F::Output {
     let waker = std::task::Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = std::task::Context::from_waker(&waker);
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     loop {
         if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
             return output;

@@ -154,7 +154,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
     let unparker = Arc::new(ThreadUnparker(std::thread::current()));
     let waker = std::task::Waker::from(unparker);
     let mut context = std::task::Context::from_waker(&waker);
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     loop {
         match future.as_mut().poll(&mut context) {
             Poll::Ready(output) => return output,

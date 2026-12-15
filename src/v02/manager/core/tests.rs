@@ -245,7 +245,7 @@ fn test_async_submit_retries_after_capacity_wake_without_losing_notification() {
     let async_manager = root.as_async();
     let body_calls = Arc::new(Atomic::<usize>::new(0));
     let body_counter = Arc::clone(&body_calls);
-    let mut submit = Box::pin(async_manager.submit(OperationOptions::default(), move |_| async move {
+    let mut submit = std::pin::pin!(async_manager.submit(OperationOptions::default(), move |_| async move {
         body_counter.seq_cst().fetch_add(1);
         Ok::<_, ()>(8usize)
     }));
@@ -289,7 +289,7 @@ fn test_async_submit_parent_close_and_stop_interrupt_wait_and_preserve_body() {
         let body_calls = Arc::new(Atomic::<usize>::new(0));
         let body_counter = Arc::clone(&body_calls);
         let captured = DropCounter(Arc::clone(&body_calls));
-        let mut submit = Box::pin(
+        let mut submit = std::pin::pin!(
             async_child_manager.submit(OperationOptions::default(), move |_| async move {
                 let _captured = captured;
                 body_counter.seq_cst().fetch_add(1);
@@ -1179,14 +1179,14 @@ fn test_async_manager_run_and_run_and_settle_return_outcomes() {
     let (_, root) = ManagerCore::for_test();
     let async_manager = root.as_async();
 
-    let mut run = Box::pin(async_manager.run(OperationOptions::default(), |_| async { Ok::<_, ()>(17usize) }));
+    let mut run = std::pin::pin!(async_manager.run(OperationOptions::default(), |_| async { Ok::<_, ()>(17usize) }));
     assert!(matches!(
         poll_once(run.as_mut()),
         std::task::Poll::Ready(Ok(crate::v02::report::OperationOutcome::Succeeded(17)))
     ));
 
     let mut run_and_settle =
-        Box::pin(async_manager.run_and_settle(OperationOptions::default(), |_| async { Ok::<_, ()>(23usize) }));
+        std::pin::pin!(async_manager.run_and_settle(OperationOptions::default(), |_| async { Ok::<_, ()>(23usize) }));
     match poll_once(run_and_settle.as_mut()) {
         std::task::Poll::Ready(Ok(completion)) => {
             assert!(matches!(
@@ -1203,7 +1203,7 @@ fn test_async_manager_run_and_run_and_settle_return_outcomes() {
 fn test_async_shutdown_wait_completes_after_admission_is_closed() {
     let (_, root) = ManagerCore::for_test();
     let shutdown = root.as_async().request_shutdown(ShutdownMode::Drain);
-    let mut wait = Box::pin(shutdown.wait());
+    let mut wait = std::pin::pin!(shutdown.wait());
     match poll_once(wait.as_mut()) {
         std::task::Poll::Ready(Ok(report)) => assert_eq!(report.snapshot.active_operations, 0),
         std::task::Poll::Ready(Err(error)) => panic!("idle shutdown observation failed: {error}"),

@@ -192,7 +192,7 @@ mod tests {
         use std::task::Poll;
 
         let context = OperationContext::new(ContextOptions::default()).unwrap();
-        let mut signal = Box::pin(context.stop_requested());
+        let mut signal = std::pin::pin!(context.stop_requested());
         let waker = Waker::noop();
         let mut task = std::task::Context::from_waker(waker);
 
@@ -346,7 +346,7 @@ mod tests {
             cancellations: Arc::new(Atomic::<usize>::new(0)),
         });
         let context = OperationContext::new(options(clock.clone(), domain, 10)).unwrap();
-        let mut signal = Box::pin(context.deadline_signal().unwrap());
+        let mut signal = std::pin::pin!(context.deadline_signal().unwrap());
         let first = Waker::from(Arc::new(CountWake(Atomic::<usize>::new(0))));
         let second = Waker::from(Arc::new(CountWake(Atomic::<usize>::new(0))));
         assert!(matches!(

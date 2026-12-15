@@ -214,7 +214,7 @@ mod tests {
         let domain = ClockDomainId::new_unique();
         let clock = clock(MonotonicTime::new(domain, 1), true);
         let waker = Waker::from(Arc::new(TestWaker(Arc::new(Atomic::<usize>::new(0)))));
-        let mut future = Box::pin(ShutdownDeadline::new(
+        let mut future = std::pin::pin!(ShutdownDeadline::new(
             clock.clone(),
             Deadline::at(MonotonicTime::new(domain, 5)),
         ));
@@ -230,7 +230,7 @@ mod tests {
         let other_domain = ClockDomainId::new_unique();
         let waker = Waker::from(Arc::new(TestWaker(Arc::new(Atomic::<usize>::new(0)))));
         let elapsed_clock = clock(MonotonicTime::new(domain, 5), false);
-        let mut elapsed = Box::pin(ShutdownDeadline::new(
+        let mut elapsed = std::pin::pin!(ShutdownDeadline::new(
             elapsed_clock.clone(),
             Deadline::at(MonotonicTime::new(domain, 5)),
         ));
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(elapsed_clock.registrations.load_seq_cst(), 0);
 
         let mismatched_clock = clock(MonotonicTime::new(other_domain, 1), false);
-        let mut mismatched = Box::pin(ShutdownDeadline::new(
+        let mut mismatched = std::pin::pin!(ShutdownDeadline::new(
             mismatched_clock.clone(),
             Deadline::at(MonotonicTime::new(domain, 5)),
         ));

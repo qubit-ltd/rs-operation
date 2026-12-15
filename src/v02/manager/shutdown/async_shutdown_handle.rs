@@ -220,7 +220,7 @@ mod tests {
     }
 
     fn block_on<F: Future>(future: F) -> F::Output {
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         loop {
             let mut context = Context::from_waker(Waker::noop());
             match future.as_mut().poll(&mut context) {

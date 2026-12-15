@@ -116,7 +116,7 @@ fn test_cancel_wait_does_not_take_outcome() {
     drop(wait);
 
     assert!(slot.publish(OperationOutcome::Succeeded(91)).is_ok());
-    let mut retry = Box::pin(handle.wait_outcome());
+    let mut retry = std::pin::pin!(handle.wait_outcome());
     assert!(matches!(
         poll_once(retry.as_mut()),
         Poll::Ready(Ok(OperationOutcome::Succeeded(91)))
@@ -150,7 +150,7 @@ fn test_into_async_moves_delivery_without_stop() {
     assert!(slot.publish(OperationOutcome::Succeeded(8)).is_ok());
     let mut handle = handle.into_async();
     assert_eq!(handle.snapshot().stop, None);
-    let mut wait = Box::pin(handle.wait_outcome());
+    let mut wait = std::pin::pin!(handle.wait_outcome());
     assert!(matches!(
         poll_once(wait.as_mut()),
         Poll::Ready(Ok(OperationOutcome::Succeeded(8)))
@@ -322,7 +322,7 @@ fn test_async_settlement_deadline_only_limits_observation() {
     let slot = Arc::new(OutcomeSlot::<u32, ()>::new(Arc::clone(&core)));
     let handle = AsyncOperationHandle::new(Arc::clone(&core), slot, Arc::new(NoopStop));
     let observer = handle.observer();
-    let mut wait = Box::pin(observer.wait_settlement_until(Deadline::at(now)));
+    let mut wait = std::pin::pin!(observer.wait_settlement_until(Deadline::at(now)));
     assert!(matches!(
         poll_once(wait.as_mut()),
         Poll::Ready(Ok(SettlementWait::Pending(snapshot))) if snapshot.stop.is_none()

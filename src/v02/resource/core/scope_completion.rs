@@ -554,13 +554,13 @@ mod tests {
         let completion = ScopeCompletion::new();
         let notify = std::sync::Arc::new(crate::v02::internal::notify::Notify::new());
         let observed_wakes = std::sync::Arc::new(Atomic::<usize>::new(0));
-        let mut panicking = Box::pin(notify.notified());
+        let mut panicking = std::pin::pin!(notify.notified());
         let panicking_waker = Waker::from(std::sync::Arc::new(PanickingWake));
         assert!(matches!(
             panicking.as_mut().poll(&mut Context::from_waker(&panicking_waker)),
             Poll::Pending
         ));
-        let mut observing = Box::pin(notify.notified());
+        let mut observing = std::pin::pin!(notify.notified());
         let observing_waker = Waker::from(std::sync::Arc::new(CountingWake(std::sync::Arc::clone(
             &observed_wakes,
         ))));
