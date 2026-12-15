@@ -67,6 +67,7 @@ impl OperationCore {
     /// # Returns
     ///
     /// A shared operation core with no clock and no blocking-worker context.
+    #[cfg(test)]
     pub(crate) fn new(id: OperationId) -> Arc<Self> {
         Self::new_with_observers(id, None, Arc::new(|| false))
     }

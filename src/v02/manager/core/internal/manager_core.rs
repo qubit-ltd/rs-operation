@@ -848,6 +848,16 @@ impl ManagerCore {
         self.root_context.clock_source()
     }
 
+    /// Reports whether the caller is running on this manager's sync worker.
+    pub(crate) fn is_sync_worker(&self) -> bool {
+        self.port.is_sync_worker()
+    }
+
+    /// Returns the configured number of synchronous workers.
+    pub(crate) fn sync_worker_count(&self) -> usize {
+        self.port.sync_worker_count()
+    }
+
     /// Counts operation scopes that have not yet settled.
     ///
     /// # Returns

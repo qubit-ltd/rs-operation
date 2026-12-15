@@ -25,16 +25,80 @@ use qubit_operation::AsyncOperationManager;
 use qubit_operation::CleanupContext;
 use qubit_operation::CleanupFuture;
 use qubit_operation::CleanupOutcome;
+use qubit_operation::ClockDomainId;
+use qubit_operation::ClockSource;
+use qubit_operation::Deadline;
 use qubit_operation::ManagerOptions;
+use qubit_operation::MonotonicTime;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOptions;
 use qubit_operation::OperationOutcome;
 use qubit_operation::ResourceManageErrorKind;
 use qubit_operation::ResourceProgress;
+use qubit_operation::SettlementWait;
 use qubit_operation::ShutdownMode;
 use qubit_operation::ShutdownWait;
 use qubit_operation::StopReason;
 use qubit_operation::StopRequestStatus;
+use qubit_operation::TimerRegistration;
+
+struct FixedTestClock(MonotonicTime);
+
+impl ClockSource for FixedTestClock {
+    fn now(&self) -> MonotonicTime {
+        self.0
+    }
+
+    fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
+        Box::new(NoopTestTimer)
+    }
+}
+
+struct NoopTestTimer;
+
+impl TimerRegistration for NoopTestTimer {
+    fn cancel(self: Box<Self>) {}
+}
+
+#[test]
+fn test_manager_clock_reaches_async_observer_and_stop_report() {
+    let domain = ClockDomainId::new_unique();
+    let now = MonotonicTime::new(domain, 17);
+    let manager = OperationManager::new(ManagerOptions {
+        clock: Some(Arc::new(FixedTestClock(now))),
+        ..ManagerOptions::default()
+    })
+    .unwrap();
+    let async_manager = manager.as_async();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let operation = async_manager
+        .try_submit(OperationOptions::default(), move |_| async move {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let observer = operation.observer();
+    let mut wait = std::pin::pin!(observer.wait_settlement_until(Deadline::at(MonotonicTime::new(domain, 100))));
+    let mut context = Context::from_waker(Waker::noop());
+    assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
+    assert_eq!(
+        operation.request_stop(StopReason::UserCancelled),
+        StopRequestStatus::Accepted
+    );
+    assert_eq!(observer.snapshot().stop.unwrap().accepted_at, Some(now));
+    release_tx.send(()).unwrap();
+    let result = loop {
+        match wait.as_mut().poll(&mut context) {
+            Poll::Ready(Ok(result)) => break result,
+            Poll::Ready(Err(error)) => panic!("configured clock should be accepted: {error:?}"),
+            Poll::Pending => std::thread::yield_now(),
+        }
+    };
+    assert!(matches!(result, SettlementWait::Ready(_)));
+}
 
 struct MarkerCleanup(Arc<Atomic<bool>>);
 impl AsyncCleanup<String> for MarkerCleanup {

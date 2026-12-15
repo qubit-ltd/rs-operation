@@ -25,9 +25,11 @@ use qubit_operation::GroupOptions;
 use qubit_operation::ManagerLimits;
 use qubit_operation::ManagerOptions;
 use qubit_operation::ObservationError;
+use qubit_operation::OperationHandle;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOptions;
 use qubit_operation::OperationOutcome;
+use qubit_operation::OutcomeError;
 use qubit_operation::RecoveryPhase;
 use qubit_operation::RecoveryStore;
 use qubit_operation::RecoveryStoreOptions;
@@ -35,6 +37,7 @@ use qubit_operation::ResourceId;
 use qubit_operation::ResourceScopeOptions;
 use qubit_operation::ShutdownMode;
 use qubit_operation::ShutdownWait;
+use qubit_operation::ThreadPoolExecutorOptions;
 
 #[test]
 fn test_drain_closes_roots_and_completes_when_idle() {
@@ -203,6 +206,63 @@ fn test_sync_manager_self_wait_returns_would_deadlock() {
         operation.wait_outcome().unwrap(),
         OperationOutcome::Succeeded(())
     ));
+}
+
+#[test]
+fn test_single_sync_worker_self_waits_and_submit_return_would_deadlock() {
+    let manager = OperationManager::new(ManagerOptions {
+        limits: ManagerLimits {
+            active_operations: 1,
+            ..ManagerLimits::default()
+        },
+        sync_executor: ThreadPoolExecutorOptions {
+            worker_count: 1,
+            ..ThreadPoolExecutorOptions::default()
+        },
+        ..ManagerOptions::default()
+    })
+    .unwrap();
+    let inside = manager.clone();
+    let (handle_tx, handle_rx) = mpsc::channel::<OperationHandle<(), ()>>();
+    let (result_tx, result_rx) = mpsc::channel();
+    let operation = manager
+        .try_submit(OperationOptions::default(), move |_| {
+            let mut own_handle = handle_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let outcome_wait = own_handle.wait_outcome();
+            let settlement_wait = own_handle.wait_settlement();
+            let timed_settlement_wait = own_handle.wait_settlement_for(Duration::ZERO);
+            let marker = Arc::new(());
+            let marker_body = Arc::clone(&marker);
+            let submit_error = match inside.submit(OperationOptions::default(), move |_| {
+                let _marker = marker_body;
+                Ok::<_, ()>(())
+            }) {
+                Ok(_) => panic!("full sync worker submission must be rejected"),
+                Err(error) => error,
+            };
+            let (submit_reason, returned_body) = submit_error.into_parts();
+            let body_preserved = Arc::strong_count(&marker) == 2;
+            drop(returned_body);
+            result_tx
+                .send((
+                    outcome_wait,
+                    settlement_wait,
+                    timed_settlement_wait,
+                    submit_reason,
+                    body_preserved,
+                ))
+                .unwrap();
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    handle_tx.send(operation).unwrap();
+    let (outcome_wait, settlement_wait, timed_settlement_wait, submit_reason, body_preserved) =
+        result_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(outcome_wait, Err(OutcomeError::WouldDeadlock)));
+    assert!(matches!(settlement_wait, Err(ObservationError::WouldDeadlock)));
+    assert!(matches!(timed_settlement_wait, Err(ObservationError::WouldDeadlock)));
+    assert_eq!(submit_reason, AdmissionError::WouldDeadlock);
+    assert!(body_preserved);
 }
 
 #[test]

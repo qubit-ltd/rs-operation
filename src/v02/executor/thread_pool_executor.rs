@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::thread::JoinHandle;
 
+use super::CURRENT_POOL_ID;
 use super::ExecutorCreateError;
 use super::ExecutorError;
 use super::NEXT_POOL_ID;
@@ -35,6 +36,16 @@ pub(crate) struct ThreadPoolExecutor {
 }
 
 impl ThreadPoolExecutor {
+    /// Reports whether the caller is one of this pool's worker threads.
+    pub(crate) fn is_current_worker(&self) -> bool {
+        CURRENT_POOL_ID.with(std::cell::Cell::get) == self.inner.id
+    }
+
+    /// Returns the configured number of workers.
+    pub(crate) fn worker_count(&self) -> usize {
+        self.inner.worker_count
+    }
+
     /// Creates a worker pool from the supplied worker and queue limits.
     ///
     /// Returns an error when either limit is zero or a worker thread cannot be
