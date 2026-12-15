@@ -7,8 +7,7 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use super::super::CapacityPermit;
 use super::super::OperationJob;
@@ -24,7 +23,7 @@ pub(super) enum ProductionPermit {
         /// Blocking executor reservation consumed by the synchronous job.
         crate::v02::executor::ThreadPoolPermit,
         /// Queue counter decremented when the job starts or is cancelled.
-        Arc<AtomicUsize>,
+        Arc<Atomic<usize>>,
         /// Capacity permit retained until the job starts.
         CapacityPermit,
     ),
@@ -33,7 +32,7 @@ pub(super) enum ProductionPermit {
         /// Portable executor reservation consumed by the async job.
         crate::v02::executor::PortablePermit,
         /// Queue counter decremented when the future starts or is cancelled.
-        Arc<AtomicUsize>,
+        Arc<Atomic<usize>>,
         /// Capacity permit retained until the future starts.
         CapacityPermit,
     ),
@@ -50,14 +49,14 @@ impl SubmissionPermit for ProductionPermit {
     fn dispatch(self: Box<Self>, job: OperationJob) {
         match (*self, job) {
             (Self::Sync(permit, queued, queue), OperationJob::Sync(job)) => {
-                queued.fetch_add(1, Ordering::AcqRel);
+                queued.fetch_add(1);
                 permit.submit(move || {
                     let _started = QueuedOperationGuard::new(queued, queue);
                     job();
                 });
             }
             (Self::Async(permit, queued, queue), OperationJob::Async(future)) => {
-                queued.fetch_add(1, Ordering::AcqRel);
+                queued.fetch_add(1);
                 permit.spawn(QueuedOperationFuture {
                     future,
                     guard: Some(QueuedOperationGuard::new(queued, queue)),

@@ -7,7 +7,6 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use qubit_budget::ManagedResourcePool;
 
@@ -61,7 +60,7 @@ impl CapacityPool {
     ) -> Self {
         Self {
             inner: Arc::new(PoolInner {
-                id: NEXT_POOL_ID.fetch_add(1, Ordering::Relaxed),
+                id: NEXT_POOL_ID.relaxed().fetch_add(1),
                 budget: ManagedResourcePool::new(label.into(), limit),
                 coordinator,
             }),

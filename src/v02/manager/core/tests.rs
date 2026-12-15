@@ -11,8 +11,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Barrier;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 use std::sync::mpsc;
 
 use super::ExecutionKind;
@@ -56,18 +55,18 @@ use crate::v02::resource::cleanup_port::CleanupJob;
 use crate::v02::resource::cleanup_port::CleanupQueueError;
 use crate::v02::scope::ScopeCoreInit;
 
-struct PayloadDropFlag(Arc<std::sync::atomic::AtomicBool>);
+struct PayloadDropFlag(Arc<Atomic<bool>>);
 
 impl Drop for PayloadDropFlag {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.store_seq_cst(true);
     }
 }
 
 struct WaitPort {
-    ready: std::sync::atomic::AtomicBool,
-    attempts: AtomicUsize,
-    waiters: Arc<AtomicUsize>,
+    ready: Atomic<bool>,
+    attempts: Atomic<usize>,
+    waiters: Arc<Atomic<usize>>,
     changed: Arc<crate::v02::internal::notify::Notify>,
     wait_started: Mutex<Option<mpsc::Sender<()>>>,
 }
@@ -75,21 +74,21 @@ struct WaitPort {
 impl WaitPort {
     fn new() -> Self {
         Self {
-            ready: std::sync::atomic::AtomicBool::new(false),
-            attempts: AtomicUsize::new(0),
-            waiters: Arc::new(AtomicUsize::new(0)),
+            ready: Atomic::<bool>::new(false),
+            attempts: Atomic::<usize>::new(0),
+            waiters: Arc::new(Atomic::<usize>::new(0)),
             changed: Arc::new(crate::v02::internal::notify::Notify::new()),
             wait_started: Mutex::new(None),
         }
     }
 
     fn make_ready(&self) {
-        self.ready.store(true, Ordering::Release);
+        self.ready.store(true);
         self.changed.notify_waiters();
     }
 }
 
-struct WaiterCount(Arc<AtomicUsize>);
+struct WaiterCount(Arc<Atomic<usize>>);
 impl WaiterCount {
     /// Records a waiter and returns an owner that decrements the count on drop.
     ///
@@ -100,14 +99,14 @@ impl WaiterCount {
     /// # Returns
     ///
     /// A guard that decrements the counter when dropped.
-    fn new(waiters: Arc<AtomicUsize>) -> Self {
-        waiters.fetch_add(1, Ordering::SeqCst);
+    fn new(waiters: Arc<Atomic<usize>>) -> Self {
+        waiters.seq_cst().fetch_add(1);
         Self(waiters)
     }
 }
 impl Drop for WaiterCount {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_sub(1);
     }
 }
 
@@ -140,8 +139,8 @@ impl SubmissionPort for WaitPort {
         parent: Option<&super::ScopeCore>,
         options: &OperationOptions,
     ) -> Result<SubmissionReservation, AdmissionError> {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
-        if !self.ready.load(Ordering::Acquire) {
+        self.attempts.seq_cst().fetch_add(1);
+        if !self.ready.load() {
             return Err(AdmissionError::Busy);
         }
         let (capacity, resource_scope) = super::test_resources(scope_id, parent, options);
@@ -165,11 +164,11 @@ impl SubmissionPort for WaitPort {
                 let _ = started.send(());
             }
             loop {
-                if self.ready.load(Ordering::Acquire) {
+                if self.ready.load() {
                     return Ok(());
                 }
                 let changed = self.changed.notified();
-                if self.ready.load(Ordering::Acquire) {
+                if self.ready.load() {
                     return Ok(());
                 }
                 changed.await;
@@ -221,21 +220,21 @@ fn test_async_submit_is_lazy_and_cancel_releases_waiter() {
     let port = Arc::new(WaitPort::new());
     let (_, root) = wait_test_manager(Arc::clone(&port));
     let async_manager = root.as_async();
-    let body_calls = Arc::new(AtomicUsize::new(0));
+    let body_calls = Arc::new(Atomic::<usize>::new(0));
     let body_counter = Arc::clone(&body_calls);
     let mut submit = Box::pin(async_manager.submit(OperationOptions::default(), move |_| async move {
-        body_counter.fetch_add(1, Ordering::SeqCst);
+        body_counter.seq_cst().fetch_add(1);
         Ok::<_, ()>(())
     }));
-    assert_eq!(port.attempts.load(Ordering::SeqCst), 0);
-    assert_eq!(port.waiters.load(Ordering::SeqCst), 0);
+    assert_eq!(port.attempts.load_seq_cst(), 0);
+    assert_eq!(port.waiters.load_seq_cst(), 0);
     assert!(poll_once(submit.as_mut()).is_pending());
-    assert_eq!(port.attempts.load(Ordering::SeqCst), 1);
-    assert_eq!(port.waiters.load(Ordering::SeqCst), 1);
-    assert_eq!(body_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(port.attempts.load_seq_cst(), 1);
+    assert_eq!(port.waiters.load_seq_cst(), 1);
+    assert_eq!(body_calls.load_seq_cst(), 0);
     drop(submit);
-    assert_eq!(port.waiters.load(Ordering::SeqCst), 0);
-    assert_eq!(body_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(port.waiters.load_seq_cst(), 0);
+    assert_eq!(body_calls.load_seq_cst(), 0);
 }
 
 #[test]
@@ -243,21 +242,21 @@ fn test_async_submit_retries_after_capacity_wake_without_losing_notification() {
     let port = Arc::new(WaitPort::new());
     let (_, root) = wait_test_manager(Arc::clone(&port));
     let async_manager = root.as_async();
-    let body_calls = Arc::new(AtomicUsize::new(0));
+    let body_calls = Arc::new(Atomic::<usize>::new(0));
     let body_counter = Arc::clone(&body_calls);
     let mut submit = Box::pin(async_manager.submit(OperationOptions::default(), move |_| async move {
-        body_counter.fetch_add(1, Ordering::SeqCst);
+        body_counter.seq_cst().fetch_add(1);
         Ok::<_, ()>(8usize)
     }));
     assert!(poll_once(submit.as_mut()).is_pending());
-    assert_eq!(port.waiters.load(Ordering::SeqCst), 1);
+    assert_eq!(port.waiters.load_seq_cst(), 1);
     port.make_ready();
     let mut handle = match poll_once(submit.as_mut()) {
         std::task::Poll::Ready(Ok(handle)) => handle.into_sync(),
         _ => panic!("capacity notification should resume submission"),
     };
-    assert_eq!(body_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(port.waiters.load(Ordering::SeqCst), 0);
+    assert_eq!(body_calls.load_seq_cst(), 1);
+    assert_eq!(port.waiters.load_seq_cst(), 0);
     assert!(matches!(
         handle.try_take_outcome().unwrap(),
         Some(crate::v02::report::OperationOutcome::Succeeded(8))
@@ -286,18 +285,18 @@ fn test_async_submit_parent_close_and_stop_interrupt_wait_and_preserve_body() {
         });
         let child_manager = OperationManager::bound(Arc::clone(&core), &parent);
         let async_child_manager = child_manager.as_async();
-        let body_calls = Arc::new(AtomicUsize::new(0));
+        let body_calls = Arc::new(Atomic::<usize>::new(0));
         let body_counter = Arc::clone(&body_calls);
         let captured = DropCounter(Arc::clone(&body_calls));
         let mut submit = Box::pin(
             async_child_manager.submit(OperationOptions::default(), move |_| async move {
                 let _captured = captured;
-                body_counter.fetch_add(1, Ordering::SeqCst);
+                body_counter.seq_cst().fetch_add(1);
                 Ok::<_, ()>(())
             }),
         );
         assert!(poll_once(submit.as_mut()).is_pending());
-        assert_eq!(port.waiters.load(Ordering::SeqCst), 1);
+        assert_eq!(port.waiters.load_seq_cst(), 1);
         port.make_ready();
         if stop {
             parent.request_stop(crate::v02::report::StopReason::UserCancelled);
@@ -317,10 +316,10 @@ fn test_async_submit_parent_close_and_stop_interrupt_wait_and_preserve_body() {
             }
         );
         let (_, body) = error.into_parts();
-        assert_eq!(port.waiters.load(Ordering::SeqCst), 0);
-        assert_eq!(body_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(port.waiters.load_seq_cst(), 0);
+        assert_eq!(body_calls.load_seq_cst(), 0);
         drop(body);
-        assert_eq!(body_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(body_calls.load_seq_cst(), 1);
     }
 }
 
@@ -330,20 +329,20 @@ fn test_sync_submit_waits_without_busy_retry_and_resumes_on_capacity() {
     let (started, waiting) = mpsc::channel();
     *port.wait_started.lock().unwrap() = Some(started);
     let (_, root) = wait_test_manager(Arc::clone(&port));
-    let body_calls = Arc::new(AtomicUsize::new(0));
+    let body_calls = Arc::new(Atomic::<usize>::new(0));
     let body_counter = Arc::clone(&body_calls);
     let submitter = std::thread::spawn(move || {
         root.submit(OperationOptions::default(), move |_| {
-            body_counter.fetch_add(1, Ordering::SeqCst);
+            body_counter.seq_cst().fetch_add(1);
             Ok::<_, ()>(5usize)
         })
     });
     waiting.recv().unwrap();
-    assert_eq!(port.waiters.load(Ordering::SeqCst), 1);
-    assert_eq!(port.attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(port.waiters.load_seq_cst(), 1);
+    assert_eq!(port.attempts.load_seq_cst(), 1);
     port.make_ready();
     let mut handle = submitter.join().unwrap().unwrap();
-    assert_eq!(body_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(body_calls.load_seq_cst(), 1);
     assert!(matches!(
         handle.try_take_outcome().unwrap(),
         Some(crate::v02::report::OperationOutcome::Succeeded(5))
@@ -597,10 +596,10 @@ struct SingleWorkerPort(mpsc::Sender<OperationJob>, Arc<LeaseCounts>);
 struct SingleWorkerPermit(mpsc::Sender<OperationJob>);
 #[derive(Default)]
 struct LeaseCounts {
-    execution: AtomicUsize,
-    settlement: AtomicUsize,
-    delivered: AtomicUsize,
-    discarded: AtomicUsize,
+    execution: Atomic<usize>,
+    settlement: Atomic<usize>,
+    delivered: Atomic<usize>,
+    discarded: Atomic<usize>,
 }
 struct CountingLease(Arc<LeaseCounts>);
 
@@ -633,17 +632,17 @@ impl SubmissionPort for SingleWorkerPort {
 
 impl SubmissionLease for CountingLease {
     fn execution_finished(&self) {
-        self.0.execution.fetch_add(1, Ordering::SeqCst);
+        self.0.execution.seq_cst().fetch_add(1);
     }
     fn settlement_finished(&self) {
-        self.0.settlement.fetch_add(1, Ordering::SeqCst);
+        self.0.settlement.seq_cst().fetch_add(1);
     }
     fn outcome_delivered(&self, delivery: OutcomeDelivery) {
         match delivery {
             OutcomeDelivery::Delivered => &self.0.delivered,
             OutcomeDelivery::Discarded => &self.0.discarded,
         }
-        .fetch_add(1, Ordering::SeqCst);
+        .seq_cst().fetch_add(1);
     }
 }
 
@@ -694,10 +693,10 @@ fn test_typed_sync_parent_settles_after_child_on_one_worker() {
     ));
     let report = parent.wait_settlement().unwrap();
     assert_eq!(report.children_total, 1);
-    assert_eq!(counts.execution.load(Ordering::SeqCst), 2);
-    assert_eq!(counts.settlement.load(Ordering::SeqCst), 2);
-    assert_eq!(counts.delivered.load(Ordering::SeqCst), 1);
-    assert_eq!(counts.discarded.load(Ordering::SeqCst), 1);
+    assert_eq!(counts.execution.load_seq_cst(), 2);
+    assert_eq!(counts.settlement.load_seq_cst(), 2);
+    assert_eq!(counts.delivered.load_seq_cst(), 1);
+    assert_eq!(counts.discarded.load_seq_cst(), 1);
     drop(parent);
     drop(root);
     drop(core);
@@ -799,10 +798,10 @@ fn test_required_child_failure_changes_parent_outcome_but_not_settlement_fact() 
     worker.join().unwrap();
 }
 
-struct DropCounter(Arc<AtomicUsize>);
+struct DropCounter(Arc<Atomic<usize>>);
 impl Drop for DropCounter {
     fn drop(&mut self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -810,7 +809,7 @@ impl Drop for DropCounter {
 fn test_rejected_typed_submission_retains_original_body() {
     let (core, root) = ManagerCore::for_test();
     super::lock(&core.state).phase = super::ManagerPhase::Closed;
-    let drops = Arc::new(AtomicUsize::new(0));
+    let drops = Arc::new(Atomic::<usize>::new(0));
     let marker = DropCounter(Arc::clone(&drops));
     let error = match root.try_submit(OperationOptions::default(), move |_| {
         let _marker = marker;
@@ -821,9 +820,9 @@ fn test_rejected_typed_submission_retains_original_body() {
     };
     assert_eq!(error.reason(), AdmissionError::Closed);
     let (_, body) = error.into_parts();
-    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    assert_eq!(drops.load_seq_cst(), 0);
     drop(body);
-    assert_eq!(drops.load(Ordering::SeqCst), 1);
+    assert_eq!(drops.load_seq_cst(), 1);
 }
 
 /// Submits nested test work through the same manager helper.
@@ -1018,9 +1017,9 @@ fn test_production_cancel_abandons_adapter_without_running_unstarted_body() {
         super::ManagerPhase::Cancelling
     );
     assert_eq!(scope.context().stop_reason(), Some(StopReason::ManagerShutdown));
-    let ran_body = Arc::new(AtomicUsize::new(0));
-    let payload_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let abandon_count = Arc::new(AtomicUsize::new(0));
+    let ran_body = Arc::new(Atomic::<usize>::new(0));
+    let payload_dropped = Arc::new(Atomic::<bool>::new(false));
+    let abandon_count = Arc::new(Atomic::<usize>::new(0));
     let ran_body_on_job = Arc::clone(&ran_body);
     let payload_dropped_on_job = Arc::clone(&payload_dropped);
     let drop_flag = PayloadDropFlag(Arc::clone(&payload_dropped_on_job));
@@ -1037,11 +1036,11 @@ fn test_production_cancel_abandons_adapter_without_running_unstarted_body() {
         execution,
         OperationJob::Sync(Box::new(move || {
             let _drop_flag = drop_flag;
-            ran_body_on_job.fetch_add(1, Ordering::SeqCst);
+            ran_body_on_job.seq_cst().fetch_add(1);
         })),
         move || {
-            assert!(payload_dropped.load(Ordering::SeqCst));
-            abandon_count_on_callback.fetch_add(1, Ordering::SeqCst);
+            assert!(payload_dropped.load_seq_cst());
+            abandon_count_on_callback.seq_cst().fetch_add(1);
             ManagerCore::abandon_reserved_operation(
                 abandon_scope,
                 abandon_operation,
@@ -1054,8 +1053,8 @@ fn test_production_cancel_abandons_adapter_without_running_unstarted_body() {
     );
 
     assert_eq!(result, Err(crate::v02::adapter::AdapterErrorKind::Stopped));
-    assert_eq!(ran_body.load(Ordering::SeqCst), 0);
-    assert_eq!(abandon_count.load(Ordering::SeqCst), 1);
+    assert_eq!(ran_body.load_seq_cst(), 0);
+    assert_eq!(abandon_count.load_seq_cst(), 1);
     assert!(matches!(
         handle.try_take_outcome().unwrap(),
         Some(crate::v02::report::OperationOutcome::Stopped(_))

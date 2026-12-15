@@ -8,8 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use super::super::GroupPermit;
 use super::super::lock;
@@ -25,9 +24,9 @@ pub(crate) struct GroupLease {
     /// Group capacity permit retained until both completion signals arrive.
     permit: Mutex<Option<GroupPermit>>,
     /// Whether resource settlement has completed.
-    settlement: AtomicBool,
+    settlement: Atomic<bool>,
     /// Whether outcome delivery or discard has completed.
-    outcome: AtomicBool,
+    outcome: Atomic<bool>,
 }
 
 impl GroupLease {
@@ -48,15 +47,15 @@ impl GroupLease {
         Self {
             inner,
             permit: Mutex::new(Some(permit)),
-            settlement: AtomicBool::new(false),
-            outcome: AtomicBool::new(false),
+            settlement: Atomic::<bool>::new(false),
+            outcome: Atomic::<bool>::new(false),
         }
     }
 
     /// Releases the permit once outcome delivery and settlement have both
     /// completed.
     fn maybe_release(&self) {
-        if self.settlement.load(Ordering::Acquire) && self.outcome.load(Ordering::Acquire) {
+        if self.settlement.load() && self.outcome.load() {
             lock(&self.permit).take();
         }
     }
@@ -76,7 +75,7 @@ impl SubmissionLease for GroupLease {
         if let Some(permit) = lock(&self.permit).as_mut() {
             permit.settlement_finished();
         }
-        self.settlement.store(true, Ordering::Release);
+        self.settlement.store(true);
         self.maybe_release();
     }
     /// Forwards outcome delivery and releases group capacity if settlement is
@@ -89,7 +88,7 @@ impl SubmissionLease for GroupLease {
     #[inline]
     fn outcome_delivered(&self, delivery: OutcomeDelivery) {
         self.inner.outcome_delivered(delivery);
-        self.outcome.store(true, Ordering::Release);
+        self.outcome.store(true);
         self.maybe_release();
     }
 }

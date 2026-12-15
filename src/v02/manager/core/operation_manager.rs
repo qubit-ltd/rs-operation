@@ -10,8 +10,7 @@ use std::panic;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use super::AdmissionError;
 use super::AsyncOperationManager;
@@ -547,7 +546,7 @@ impl OperationManager {
         } = external_state;
         let body_cell = Arc::new(Mutex::new(Some(body)));
         let body_for_job = Arc::clone(&body_cell);
-        let early_published = Arc::new(AtomicBool::new(false));
+        let early_published = Arc::new(Atomic::<bool>::new(false));
         let early_published_for_runner = Arc::clone(&early_published);
         let parts: Arc<Mutex<Option<RunnerParts<T, E>>>> = Arc::new(Mutex::new(None));
         let parts_for_job = Arc::clone(&parts);
@@ -587,7 +586,7 @@ impl OperationManager {
                     confirmed_at: None,
                 });
             }
-            if !early_published_for_runner.load(Ordering::Acquire) {
+            if !early_published_for_runner.load() {
                 let callback_scope = Arc::clone(&scope_core);
                 scope_core.on_outcomes_ready(move || {
                     let outcome = match result {
@@ -659,7 +658,7 @@ impl OperationManager {
             let parent_for_publisher = parent.clone();
             let published_for_callback = Arc::clone(&early_published);
             *lock(&early_publisher) = Some(Box::new(move |outcome| {
-                if published_for_callback.swap(true, Ordering::AcqRel) {
+                if published_for_callback.swap(true) {
                     return;
                 }
                 let callback_scope = Arc::clone(&scope_for_publisher);
@@ -712,7 +711,7 @@ impl OperationManager {
             activation_permitted
                 .as_ref()
                 .expect("external submissions have an activation decision")
-                .store(start_permitted, Ordering::Release);
+                .store(start_permitted);
             let _ = abandon_external.take();
             execution.dispatch(OperationJob::Sync(Box::new(move || {
                 runner(OperationScope::new(scope, core));

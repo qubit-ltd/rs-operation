@@ -352,9 +352,7 @@ pub async fn drive_external<T, E, P>(
 mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -394,41 +392,41 @@ mod tests {
 
     #[derive(Default)]
     struct LifecycleLease {
-        execution_finished: AtomicUsize,
-        settlement_finished: AtomicUsize,
-        outcome_delivered: AtomicUsize,
+        execution_finished: Atomic<usize>,
+        settlement_finished: Atomic<usize>,
+        outcome_delivered: Atomic<usize>,
     }
 
     impl super::super::SubmissionLease for LifecycleLease {
         fn execution_finished(&self) {
-            self.execution_finished.fetch_add(1, Ordering::SeqCst);
+            self.execution_finished.seq_cst().fetch_add(1);
         }
 
         fn settlement_finished(&self) {
-            self.settlement_finished.fetch_add(1, Ordering::SeqCst);
+            self.settlement_finished.seq_cst().fetch_add(1);
         }
 
         fn outcome_delivered(&self, _delivery: super::super::OutcomeDelivery) {
-            self.outcome_delivered.fetch_add(1, Ordering::SeqCst);
+            self.outcome_delivered.seq_cst().fetch_add(1);
         }
     }
 
     struct SummaryGateAdapter {
         id: crate::v02::report::OperationId,
-        activations: AtomicUsize,
-        stop_requests: AtomicUsize,
-        abandon_calls: AtomicUsize,
-        summary_ready: AtomicBool,
+        activations: Atomic<usize>,
+        stop_requests: Atomic<usize>,
+        abandon_calls: Atomic<usize>,
+        summary_ready: Atomic<bool>,
         summary_waker: Mutex<Option<Waker>>,
-        outcome_polls: AtomicUsize,
-        summary_polls: AtomicUsize,
-        release_polls: AtomicUsize,
-        settlement_polls: AtomicUsize,
+        outcome_polls: Atomic<usize>,
+        summary_polls: Atomic<usize>,
+        release_polls: Atomic<usize>,
+        settlement_polls: Atomic<usize>,
     }
 
     impl SummaryGateAdapter {
         fn release_summary(&self) {
-            self.summary_ready.store(true, Ordering::SeqCst);
+            self.summary_ready.store_seq_cst(true);
             let waker = self.summary_waker.lock().unwrap().take();
             if let Some(waker) = waker {
                 waker.wake();
@@ -438,7 +436,7 @@ mod tests {
 
     impl OperationControl for SummaryGateAdapter {
         fn request_stop(&self, _reason: StopReason) {
-            self.stop_requests.fetch_add(1, Ordering::SeqCst);
+            self.stop_requests.seq_cst().fetch_add(1);
         }
 
         fn snapshot(&self) -> ChildSnapshot {
@@ -453,8 +451,8 @@ mod tests {
         }
 
         fn poll_outcome(&self, context: &mut Context<'_>) -> Poll<ChildOutcomeSummary> {
-            self.summary_polls.fetch_add(1, Ordering::SeqCst);
-            if !self.summary_ready.load(Ordering::SeqCst) {
+            self.summary_polls.seq_cst().fetch_add(1);
+            if !self.summary_ready.load_seq_cst() {
                 *self.summary_waker.lock().unwrap() = Some(context.waker().clone());
                 return Poll::Pending;
             }
@@ -466,7 +464,7 @@ mod tests {
         }
 
         fn poll_release(&self, _context: &mut Context<'_>) -> Poll<ChildRelease> {
-            self.release_polls.fetch_add(1, Ordering::SeqCst);
+            self.release_polls.seq_cst().fetch_add(1);
             Poll::Ready(ChildRelease {
                 operation_id: self.id,
                 confirmed_at: None,
@@ -474,7 +472,7 @@ mod tests {
         }
 
         fn poll_settlement(&self, _context: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
-            self.settlement_polls.fetch_add(1, Ordering::SeqCst);
+            self.settlement_polls.seq_cst().fetch_add(1);
             Poll::Ready(Arc::new(SettlementReport {
                 operation_id: self.id,
                 status: SettlementStatus::Released,
@@ -515,25 +513,25 @@ mod tests {
         }
 
         fn activate(self: Arc<Self>, _scope: OperationScope) -> Result<(), ExecutionFailure> {
-            self.activations.fetch_add(1, Ordering::SeqCst);
+            self.activations.seq_cst().fetch_add(1);
             Ok(())
         }
 
         fn abandon(self: Arc<Self>) {
-            self.abandon_calls.fetch_add(1, Ordering::SeqCst);
+            self.abandon_calls.seq_cst().fetch_add(1);
         }
 
         fn poll_take_outcome(&self, _context: &mut Context<'_>) -> Poll<OperationOutcome<usize, ()>> {
-            self.outcome_polls.fetch_add(1, Ordering::SeqCst);
+            self.outcome_polls.seq_cst().fetch_add(1);
             Poll::Ready(OperationOutcome::Succeeded(7))
         }
     }
 
-    struct WakeCounter(AtomicUsize);
+    struct WakeCounter(Atomic<usize>);
 
     impl Wake for WakeCounter {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -590,22 +588,22 @@ mod tests {
         let managed_state = Arc::new(Mutex::new(Some(managed)));
         let adapter = Arc::new(SummaryGateAdapter {
             id,
-            activations: AtomicUsize::new(0),
-            stop_requests: AtomicUsize::new(0),
-            abandon_calls: AtomicUsize::new(0),
-            summary_ready: AtomicBool::new(false),
+            activations: Atomic::<usize>::new(0),
+            stop_requests: Atomic::<usize>::new(0),
+            abandon_calls: Atomic::<usize>::new(0),
+            summary_ready: Atomic::<bool>::new(false),
             summary_waker: Mutex::new(None),
-            outcome_polls: AtomicUsize::new(0),
-            summary_polls: AtomicUsize::new(0),
-            release_polls: AtomicUsize::new(0),
-            settlement_polls: AtomicUsize::new(0),
+            outcome_polls: Atomic::<usize>::new(0),
+            summary_polls: Atomic::<usize>::new(0),
+            release_polls: Atomic::<usize>::new(0),
+            settlement_polls: Atomic::<usize>::new(0),
         });
-        let publisher_calls = Arc::new(AtomicUsize::new(0));
+        let publisher_calls = Arc::new(Atomic::<usize>::new(0));
         let publisher: ExternalOutcomePublisher<usize, ()> = Arc::new(Mutex::new(Some(Box::new({
             let publisher_calls = Arc::clone(&publisher_calls);
             let slot = Arc::clone(&slot);
             move |outcome| {
-                publisher_calls.fetch_add(1, Ordering::SeqCst);
+                publisher_calls.seq_cst().fetch_add(1);
                 assert!(slot.publish(outcome).is_ok());
             }
         }))));
@@ -622,35 +620,35 @@ mod tests {
             publisher,
             true,
         ));
-        let wake_counter = Arc::new(WakeCounter(AtomicUsize::new(0)));
+        let wake_counter = Arc::new(WakeCounter(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake_counter));
         let mut context = Context::from_waker(&waker);
 
         assert!(driver.as_mut().poll(&mut context).is_pending());
-        assert_eq!(adapter.outcome_polls.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.summary_polls.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.release_polls.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.settlement_polls.load(Ordering::SeqCst), 1);
-        assert_eq!(publisher_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(adapter.outcome_polls.load_seq_cst(), 1);
+        assert_eq!(adapter.summary_polls.load_seq_cst(), 1);
+        assert_eq!(adapter.release_polls.load_seq_cst(), 1);
+        assert_eq!(adapter.settlement_polls.load_seq_cst(), 1);
+        assert_eq!(publisher_calls.load_seq_cst(), 0);
         assert!(adapter.summary_waker.lock().unwrap().is_some());
 
         adapter.release_summary();
-        assert_eq!(wake_counter.0.load(Ordering::SeqCst), 1);
+        assert_eq!(wake_counter.0.load_seq_cst(), 1);
         assert!(driver.as_mut().poll(&mut context).is_ready());
-        assert_eq!(publisher_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(publisher_calls.load_seq_cst(), 1);
         assert!(matches!(
             handle.try_take_outcome().unwrap(),
             Some(OperationOutcome::Succeeded(7))
         ));
-        assert_eq!(lease_impl.execution_finished.load(Ordering::SeqCst), 1);
+        assert_eq!(lease_impl.execution_finished.load_seq_cst(), 1);
         assert!(scope_core.external_settlement().is_some());
         scope_core.end();
         assert!(matches!(
             handle.wait_settlement_for(std::time::Duration::ZERO).unwrap(),
             crate::v02::report::SettlementWait::Ready(_)
         ));
-        assert_eq!(lease_impl.settlement_finished.load(Ordering::SeqCst), 1);
-        assert_eq!(lease_impl.outcome_delivered.load(Ordering::SeqCst), 1);
+        assert_eq!(lease_impl.settlement_finished.load_seq_cst(), 1);
+        assert_eq!(lease_impl.outcome_delivered.load_seq_cst(), 1);
 
         manager.finish_shutdown();
     }
@@ -708,15 +706,15 @@ mod tests {
         let managed_state = Arc::new(Mutex::new(Some(Arc::clone(&managed))));
         let adapter = Arc::new(SummaryGateAdapter {
             id,
-            activations: AtomicUsize::new(0),
-            stop_requests: AtomicUsize::new(0),
-            abandon_calls: AtomicUsize::new(0),
-            summary_ready: AtomicBool::new(true),
+            activations: Atomic::<usize>::new(0),
+            stop_requests: Atomic::<usize>::new(0),
+            abandon_calls: Atomic::<usize>::new(0),
+            summary_ready: Atomic::<bool>::new(true),
             summary_waker: Mutex::new(None),
-            outcome_polls: AtomicUsize::new(0),
-            summary_polls: AtomicUsize::new(0),
-            release_polls: AtomicUsize::new(0),
-            settlement_polls: AtomicUsize::new(0),
+            outcome_polls: Atomic::<usize>::new(0),
+            summary_polls: Atomic::<usize>::new(0),
+            release_polls: Atomic::<usize>::new(0),
+            settlement_polls: Atomic::<usize>::new(0),
         });
         adapter.bind(id).unwrap();
         assert!(scope_core.request_stop(StopReason::UserCancelled));
@@ -737,18 +735,18 @@ mod tests {
         let waker = Waker::noop();
         let mut context = Context::from_waker(waker);
         assert!(driver.as_mut().poll(&mut context).is_ready());
-        assert_eq!(adapter.activations.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.stop_requests.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.outcome_polls.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.release_polls.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.settlement_polls.load(Ordering::SeqCst), 1);
+        assert_eq!(adapter.activations.load_seq_cst(), 1);
+        assert_eq!(adapter.stop_requests.load_seq_cst(), 1);
+        assert_eq!(adapter.outcome_polls.load_seq_cst(), 1);
+        assert_eq!(adapter.release_polls.load_seq_cst(), 1);
+        assert_eq!(adapter.settlement_polls.load_seq_cst(), 1);
         assert!(matches!(
             published.lock().unwrap().take(),
             Some(OperationOutcome::Succeeded(7))
         ));
         scope_core.end();
-        assert_eq!(lease_impl.execution_finished.load(Ordering::SeqCst), 1);
-        assert_eq!(lease_impl.settlement_finished.load(Ordering::SeqCst), 1);
+        assert_eq!(lease_impl.execution_finished.load_seq_cst(), 1);
+        assert_eq!(lease_impl.settlement_finished.load_seq_cst(), 1);
         manager.finish_shutdown();
     }
 
@@ -776,15 +774,15 @@ mod tests {
         let managed_state = Arc::new(Mutex::new(Some(Arc::clone(&managed))));
         let adapter = Arc::new(SummaryGateAdapter {
             id,
-            activations: AtomicUsize::new(0),
-            stop_requests: AtomicUsize::new(0),
-            abandon_calls: AtomicUsize::new(0),
-            summary_ready: AtomicBool::new(true),
+            activations: Atomic::<usize>::new(0),
+            stop_requests: Atomic::<usize>::new(0),
+            abandon_calls: Atomic::<usize>::new(0),
+            summary_ready: Atomic::<bool>::new(true),
             summary_waker: Mutex::new(None),
-            outcome_polls: AtomicUsize::new(0),
-            summary_polls: AtomicUsize::new(0),
-            release_polls: AtomicUsize::new(0),
-            settlement_polls: AtomicUsize::new(0),
+            outcome_polls: Atomic::<usize>::new(0),
+            summary_polls: Atomic::<usize>::new(0),
+            release_polls: Atomic::<usize>::new(0),
+            settlement_polls: Atomic::<usize>::new(0),
         });
         adapter.bind(id).unwrap();
         let published = Arc::new(Mutex::new(None));
@@ -804,11 +802,11 @@ mod tests {
         let waker = Waker::noop();
         let mut context = Context::from_waker(waker);
         assert!(driver.as_mut().poll(&mut context).is_ready());
-        assert_eq!(adapter.activations.load(Ordering::SeqCst), 0);
-        assert_eq!(adapter.abandon_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.outcome_polls.load(Ordering::SeqCst), 0);
-        assert_eq!(adapter.release_polls.load(Ordering::SeqCst), 1);
-        assert_eq!(adapter.settlement_polls.load(Ordering::SeqCst), 1);
+        assert_eq!(adapter.activations.load_seq_cst(), 0);
+        assert_eq!(adapter.abandon_calls.load_seq_cst(), 1);
+        assert_eq!(adapter.outcome_polls.load_seq_cst(), 0);
+        assert_eq!(adapter.release_polls.load_seq_cst(), 1);
+        assert_eq!(adapter.settlement_polls.load_seq_cst(), 1);
         assert!(matches!(
             published.lock().unwrap().take(),
             Some(OperationOutcome::Stopped(crate::v02::report::StopReport {
@@ -817,8 +815,8 @@ mod tests {
             }))
         ));
         scope_core.end();
-        assert_eq!(lease_impl.execution_finished.load(Ordering::SeqCst), 1);
-        assert_eq!(lease_impl.settlement_finished.load(Ordering::SeqCst), 1);
+        assert_eq!(lease_impl.execution_finished.load_seq_cst(), 1);
+        assert_eq!(lease_impl.settlement_finished.load_seq_cst(), 1);
         manager.finish_shutdown();
     }
 }

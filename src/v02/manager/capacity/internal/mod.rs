@@ -12,7 +12,7 @@ mod waiter;
 
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::AtomicU64;
+use qubit_atomic::Atomic;
 
 pub(super) use coordinator_state::CoordinatorState;
 pub(super) use pool_inner::PoolInner;
@@ -20,8 +20,8 @@ pub(super) use waiter::Waiter;
 
 use super::AdmissionCoordinator;
 
-pub(super) static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
-pub(super) static NEXT_WAITER_ID: AtomicU64 = AtomicU64::new(1);
+pub(super) static NEXT_POOL_ID: Atomic<u64> = Atomic::<u64>::const_new(1);
+pub(super) static NEXT_WAITER_ID: Atomic<u64> = Atomic::<u64>::const_new(1);
 
 /// Returns the process-wide coordinator used by capacity pools without an
 /// explicit coordinator.

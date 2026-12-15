@@ -11,8 +11,7 @@ use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 
 use super::AdmissionError;
 use super::AsyncOperationHandle;
@@ -185,7 +184,7 @@ impl AsyncOperationManager {
         let managed_control: Arc<Mutex<Option<Arc<ManagedOperationControl>>>> = Arc::new(Mutex::new(None));
         let execution_context: Arc<Mutex<Option<Arc<ExternalExecutionContext>>>> = Arc::new(Mutex::new(None));
         let outcome_publisher: ExternalOutcomePublisher<T, E> = Arc::new(Mutex::new(None));
-        let activation_permitted = Arc::new(AtomicBool::new(false));
+        let activation_permitted = Arc::new(Atomic::<bool>::new(false));
         let state_for_preflight = Arc::clone(&bind_result);
         let adapter_for_preflight = Arc::clone(&prepared);
         let preflight = move |id| {
@@ -231,7 +230,7 @@ impl AsyncOperationManager {
                     managed_state,
                     execution_state,
                     publisher_state,
-                    activation_state.load(Ordering::Acquire),
+                    activation_state.load(),
                 )
                 .await;
             }
@@ -311,7 +310,7 @@ impl AsyncOperationManager {
         let body_for_job = Arc::clone(&body_cell);
         let parts: Arc<Mutex<Option<RunnerParts<T, E>>>> = Arc::new(Mutex::new(None));
         let parts_for_job = Arc::clone(&parts);
-        let early_published = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let early_published = Arc::new(Atomic::<bool>::new(false));
         let early_published_for_runner = Arc::clone(&early_published);
         let execution_for_runner = Arc::clone(&external_execution);
         let runner = move |scope: OperationScope| {
@@ -345,7 +344,7 @@ impl AsyncOperationManager {
                 if let Some(context) = lock(&execution_for_runner).as_ref() {
                     context.finish();
                 }
-                if !early_published_for_runner.load(std::sync::atomic::Ordering::Acquire) {
+                if !early_published_for_runner.load() {
                     scope_core.on_outcomes_ready(move || {
                         let outcome = match result {
                             Ok(()) => OperationOutcome::ExecutionFailed(crate::v02::report::ExecutionFailure {
@@ -412,7 +411,7 @@ impl AsyncOperationManager {
         let parent_for_publisher = parent.clone();
         let flag_for_callback = Arc::clone(&early_published);
         *lock(&early_publisher) = Some(Box::new(move |outcome| {
-            if flag_for_callback.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            if flag_for_callback.swap(true) {
                 return;
             }
             let callback_scope = Arc::clone(&scope_for_publisher);
@@ -446,7 +445,7 @@ impl AsyncOperationManager {
         });
         let handle = AsyncOperationHandle::new(Arc::clone(&operation), Arc::clone(&slot), stop);
         let start_permitted = scope.commit_and_activate_start().is_ok();
-        activation_permitted.store(start_permitted, Ordering::Release);
+        activation_permitted.store(start_permitted);
         let execution = reservation.execution;
         let future = runner(OperationScope::new(Arc::clone(&scope), Arc::clone(&self.core)));
         execution.dispatch(OperationJob::Async(Box::pin(future)));
@@ -898,8 +897,7 @@ mod production_pending_tests {
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -914,7 +912,7 @@ mod production_pending_tests {
 
     struct PendingWithoutSavedWaker {
         first_poll: Option<mpsc::Sender<()>>,
-        drops: Arc<AtomicUsize>,
+        drops: Arc<Atomic<usize>>,
     }
 
     impl Future for PendingWithoutSavedWaker {
@@ -932,14 +930,14 @@ mod production_pending_tests {
 
     impl Drop for PendingWithoutSavedWaker {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
         }
     }
 
     #[test]
     fn test_production_manager_retains_pending_operation_without_saved_waker() {
         let manager = AsyncOperationManager::new(ManagerOptions::default()).unwrap();
-        let drops = Arc::new(AtomicUsize::new(0));
+        let drops = Arc::new(Atomic::<usize>::new(0));
         let (first_poll, polled) = mpsc::channel();
         let mut operation = manager
             .try_submit(OperationOptions::default(), {
@@ -956,7 +954,7 @@ mod production_pending_tests {
             .recv_timeout(Duration::from_secs(3))
             .expect("the production manager should poll the async operation");
         let task_waker = manager.core.test_active_async_task_waker();
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load_seq_cst(), 0);
         task_waker
             .expect("the production executor should retain the pending task")
             .wake();
@@ -966,7 +964,7 @@ mod production_pending_tests {
             OperationOutcome::Succeeded(())
         ));
         assert!(operation.wait_settlement().unwrap().all_released());
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
         assert!(matches!(
             manager
                 .as_sync()

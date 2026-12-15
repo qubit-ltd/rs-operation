@@ -9,9 +9,7 @@
 use std::sync::Arc;
 use std::sync::Condvar;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::Atomic;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
@@ -84,7 +82,7 @@ impl Gate {
     }
 }
 
-struct WakeCount(AtomicUsize);
+struct WakeCount(Atomic<usize>);
 
 impl Wake for WakeCount {
     fn wake(self: Arc<Self>) {
@@ -92,7 +90,7 @@ impl Wake for WakeCount {
     }
 
     fn wake_by_ref(self: &Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.0.seq_cst().fetch_add(1);
     }
 }
 
@@ -146,16 +144,16 @@ impl CleanupDispatchPermit for DeferredPermit {
 }
 
 #[derive(Clone)]
-struct DropSignal(Arc<(AtomicBool, Mutex<()>, Condvar)>);
+struct DropSignal(Arc<(Atomic<bool>, Mutex<()>, Condvar)>);
 
 impl DropSignal {
     fn new() -> Self {
-        Self(Arc::new((AtomicBool::new(false), Mutex::new(()), Condvar::new())))
+        Self(Arc::new((Atomic::<bool>::new(false), Mutex::new(()), Condvar::new())))
     }
 
     fn mark(&self) {
         let (dropped, _lock, changed) = &*self.0;
-        dropped.store(true, Ordering::SeqCst);
+        dropped.store_seq_cst(true);
         changed.notify_all();
     }
 
@@ -163,22 +161,22 @@ impl DropSignal {
         let (dropped, lock, changed) = &*self.0;
         let guard = lock.lock().unwrap();
         let (guard, timeout) = changed
-            .wait_timeout_while(guard, Duration::from_secs(5), |_| !dropped.load(Ordering::SeqCst))
+            .wait_timeout_while(guard, Duration::from_secs(5), |_| !dropped.load_seq_cst())
             .unwrap();
-        assert!(!timeout.timed_out() || dropped.load(Ordering::SeqCst));
+        assert!(!timeout.timed_out() || dropped.load_seq_cst());
         drop(guard);
     }
 
     fn is_dropped(&self) -> bool {
-        self.0.0.load(Ordering::SeqCst)
+        self.0.0.load_seq_cst()
     }
 }
 
-struct PayloadDropFlag(Arc<AtomicBool>);
+struct PayloadDropFlag(Arc<Atomic<bool>>);
 
 impl Drop for PayloadDropFlag {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.0.store_seq_cst(true);
     }
 }
 
@@ -254,20 +252,20 @@ fn test_stop_before_commit_abandons_once() {
     let (scope, input, cleanup, dropped) = managed_input();
     let (payload, control) = ExternalTask::new(id, input);
     let abandon_task = payload.clone();
-    let activated = Arc::new(AtomicUsize::new(0));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let activated = Arc::new(Atomic::<usize>::new(0));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let reservation = AdapterReservation::new(
         Box::new(()),
         {
             let activated = Arc::clone(&activated);
             move |_payload| {
-                activated.fetch_add(1, Ordering::SeqCst);
+                activated.seq_cst().fetch_add(1);
             }
         },
         {
             let abandoned = Arc::clone(&abandoned);
             move || {
-                abandoned.fetch_add(1, Ordering::SeqCst);
+                abandoned.seq_cst().fetch_add(1);
                 abandon_task
                     .confirm_input_release(ChildRelease {
                         operation_id: id,
@@ -285,8 +283,8 @@ fn test_stop_before_commit_abandons_once() {
     let error = child.commit().expect_err("accepted stop must prevent commit");
     drop(error.payload);
 
-    assert_eq!(activated.load(Ordering::SeqCst), 0);
-    assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+    assert_eq!(activated.load_seq_cst(), 0);
+    assert_eq!(abandoned.load_seq_cst(), 1);
     assert!(matches!(control.snapshot().stop, Some(stop) if stop.reason == StopReason::UserCancelled));
     assert!(!dropped.is_dropped(), "scope still owns the resource until it ends");
     scope.end();
@@ -299,8 +297,8 @@ fn test_commit_rejection_drops_payload_before_abandon_notification() {
     let id = OperationId::new_unique();
     let (scope, input, cleanup, dropped) = managed_input();
     let (task, control) = ExternalTask::new(id, input);
-    let payload_dropped = Arc::new(AtomicBool::new(false));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let payload_dropped = Arc::new(Atomic::<bool>::new(false));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let child = AdapterReservation::new_with_gates(
         Box::new(()),
         || Err(AdapterErrorKind::Stopped),
@@ -310,8 +308,8 @@ fn test_commit_rejection_drops_payload_before_abandon_notification() {
             let payload_dropped = Arc::clone(&payload_dropped);
             let abandoned = Arc::clone(&abandoned);
             move || {
-                assert!(payload_dropped.load(Ordering::SeqCst));
-                abandoned.fetch_add(1, Ordering::SeqCst);
+                assert!(payload_dropped.load_seq_cst());
+                abandoned.seq_cst().fetch_add(1);
             }
         },
     )
@@ -321,7 +319,7 @@ fn test_commit_rejection_drops_payload_before_abandon_notification() {
     let error = child.commit().expect_err("commit gate rejects start");
     drop(error.payload);
 
-    assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+    assert_eq!(abandoned.load_seq_cst(), 1);
     task.confirm_input_release(ChildRelease {
         operation_id: id,
         confirmed_at: None,
@@ -337,8 +335,8 @@ fn test_activation_rejection_drops_payload_before_abandon_notification() {
     let id = OperationId::new_unique();
     let (scope, input, cleanup, dropped) = managed_input();
     let (task, control) = ExternalTask::new(id, input);
-    let payload_dropped = Arc::new(AtomicBool::new(false));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let payload_dropped = Arc::new(Atomic::<bool>::new(false));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let permit = AdapterReservation::new_with_gates(
         Box::new(()),
         || Ok(()),
@@ -348,8 +346,8 @@ fn test_activation_rejection_drops_payload_before_abandon_notification() {
             let payload_dropped = Arc::clone(&payload_dropped);
             let abandoned = Arc::clone(&abandoned);
             move || {
-                assert!(payload_dropped.load(Ordering::SeqCst));
-                abandoned.fetch_add(1, Ordering::SeqCst);
+                assert!(payload_dropped.load_seq_cst());
+                abandoned.seq_cst().fetch_add(1);
             }
         },
     )
@@ -361,7 +359,7 @@ fn test_activation_rejection_drops_payload_before_abandon_notification() {
     let error = permit.activate().expect_err("activation gate rejects start");
     drop(error.payload);
 
-    assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+    assert_eq!(abandoned.load_seq_cst(), 1);
     task.confirm_input_release(ChildRelease {
         operation_id: id,
         confirmed_at: None,
@@ -374,8 +372,8 @@ fn test_activation_rejection_drops_payload_before_abandon_notification() {
 
 #[test]
 fn test_dropping_reservation_releases_admission_before_abandon_notification() {
-    let admission_dropped = Arc::new(AtomicBool::new(false));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let admission_dropped = Arc::new(Atomic::<bool>::new(false));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let reservation = AdapterReservation::new(
         Box::new(PayloadDropFlag(Arc::clone(&admission_dropped))),
         |_| panic!("unattached reservation must not activate"),
@@ -383,15 +381,15 @@ fn test_dropping_reservation_releases_admission_before_abandon_notification() {
             let admission_dropped = Arc::clone(&admission_dropped);
             let abandoned = Arc::clone(&abandoned);
             move || {
-                assert!(admission_dropped.load(Ordering::SeqCst));
-                abandoned.fetch_add(1, Ordering::SeqCst);
+                assert!(admission_dropped.load_seq_cst());
+                abandoned.seq_cst().fetch_add(1);
             }
         },
     );
 
     drop(reservation);
 
-    assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+    assert_eq!(abandoned.load_seq_cst(), 1);
 }
 
 #[test]
@@ -399,14 +397,14 @@ fn test_dropping_attached_child_releases_payload_before_abandon_notification() {
     let id = OperationId::new_unique();
     let (scope, input, cleanup, dropped) = managed_input();
     let (task, control) = ExternalTask::new(id, input);
-    let payload_dropped = Arc::new(AtomicBool::new(false));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let payload_dropped = Arc::new(Atomic::<bool>::new(false));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let child = AdapterReservation::new(Box::new(()), |_| panic!("dropped child must not activate"), {
         let payload_dropped = Arc::clone(&payload_dropped);
         let abandoned = Arc::clone(&abandoned);
         move || {
-            assert!(payload_dropped.load(Ordering::SeqCst));
-            abandoned.fetch_add(1, Ordering::SeqCst);
+            assert!(payload_dropped.load_seq_cst());
+            abandoned.seq_cst().fetch_add(1);
         }
     })
     .attach(control, PayloadDropFlag(Arc::clone(&payload_dropped)))
@@ -414,7 +412,7 @@ fn test_dropping_attached_child_releases_payload_before_abandon_notification() {
 
     drop(child);
 
-    assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+    assert_eq!(abandoned.load_seq_cst(), 1);
     task.confirm_input_release(ChildRelease {
         operation_id: id,
         confirmed_at: None,
@@ -430,14 +428,14 @@ fn test_dropping_start_permit_releases_payload_before_abandon_notification() {
     let id = OperationId::new_unique();
     let (scope, input, cleanup, dropped) = managed_input();
     let (task, control) = ExternalTask::new(id, input);
-    let payload_dropped = Arc::new(AtomicBool::new(false));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let payload_dropped = Arc::new(Atomic::<bool>::new(false));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let permit = AdapterReservation::new(Box::new(()), |_| panic!("dropped permit must not activate"), {
         let payload_dropped = Arc::clone(&payload_dropped);
         let abandoned = Arc::clone(&abandoned);
         move || {
-            assert!(payload_dropped.load(Ordering::SeqCst));
-            abandoned.fetch_add(1, Ordering::SeqCst);
+            assert!(payload_dropped.load_seq_cst());
+            abandoned.seq_cst().fetch_add(1);
         }
     })
     .attach(control, PayloadDropFlag(Arc::clone(&payload_dropped)))
@@ -447,7 +445,7 @@ fn test_dropping_start_permit_releases_payload_before_abandon_notification() {
 
     drop(permit);
 
-    assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+    assert_eq!(abandoned.load_seq_cst(), 1);
     task.confirm_input_release(ChildRelease {
         operation_id: id,
         confirmed_at: None,
@@ -463,20 +461,20 @@ fn test_child_activation_is_one_shot() {
     let id = OperationId::new_unique();
     let (_scope, input, cleanup, dropped) = managed_input();
     let (payload, control) = ExternalTask::new(id, input);
-    let activated = Arc::new(AtomicUsize::new(0));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let activated = Arc::new(Atomic::<usize>::new(0));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let child = AdapterReservation::new(
         Box::new(()),
         {
             let activated = Arc::clone(&activated);
             move |_payload| {
-                activated.fetch_add(1, Ordering::SeqCst);
+                activated.seq_cst().fetch_add(1);
             }
         },
         {
             let abandoned = Arc::clone(&abandoned);
             move || {
-                abandoned.fetch_add(1, Ordering::SeqCst);
+                abandoned.seq_cst().fetch_add(1);
             }
         },
     )
@@ -485,8 +483,8 @@ fn test_child_activation_is_one_shot() {
     let permit = child.commit().expect("no stop was accepted");
     permit.activate().expect("start permit should activate once");
 
-    assert_eq!(activated.load(Ordering::SeqCst), 1);
-    assert_eq!(abandoned.load(Ordering::SeqCst), 0);
+    assert_eq!(activated.load_seq_cst(), 1);
+    assert_eq!(abandoned.load_seq_cst(), 0);
     drop(cleanup);
     drop(dropped);
 }
@@ -496,14 +494,14 @@ fn test_business_result_does_not_confirm_input_release() {
     let id = OperationId::new_unique();
     let (scope, input, cleanup, dropped) = managed_input();
     let (task, control) = ExternalTask::new(id, input);
-    let wakes = Arc::new(WakeCount(AtomicUsize::new(0)));
+    let wakes = Arc::new(WakeCount(Atomic::<usize>::new(0)));
     let waker = Waker::from(Arc::clone(&wakes));
     assert!(task.poll_outcome(&mut context(&waker)).is_pending());
 
     task.publish_outcome(outcome(id));
 
     assert!(
-        wakes.0.load(Ordering::SeqCst) > 0,
+        wakes.0.load_seq_cst() > 0,
         "outcome publication wakes outcome observers"
     );
     assert!(matches!(
@@ -533,7 +531,7 @@ fn test_input_release_does_not_confirm_settlement() {
     let id = OperationId::new_unique();
     let (scope, input, cleanup, dropped) = managed_input();
     let (task, control) = ExternalTask::new(id, input);
-    let wakes = Arc::new(WakeCount(AtomicUsize::new(0)));
+    let wakes = Arc::new(WakeCount(Atomic::<usize>::new(0)));
     let waker = Waker::from(Arc::clone(&wakes));
     assert!(control.poll_settlement(&mut context(&waker)).is_pending());
 
@@ -545,7 +543,7 @@ fn test_input_release_does_not_confirm_settlement() {
     scope.end();
 
     assert_eq!(
-        wakes.0.load(Ordering::SeqCst),
+        wakes.0.load_seq_cst(),
         0,
         "releasing input must not wake settlement observers"
     );
@@ -558,7 +556,7 @@ fn test_input_release_does_not_confirm_settlement() {
 
     task.publish_settlement(settlement(id))
         .expect("first settlement should publish");
-    assert!(wakes.0.load(Ordering::SeqCst) > 0);
+    assert!(wakes.0.load_seq_cst() > 0);
     assert!(control.poll_settlement(&mut context(&waker)).is_ready());
 }
 
@@ -616,20 +614,20 @@ fn test_stop_after_commit_prevents_child_activation() {
     let id = OperationId::new_unique();
     let (scope, input, cleanup, dropped) = managed_input();
     let (task, control) = ExternalTask::new(id, input);
-    let activated = Arc::new(AtomicUsize::new(0));
-    let abandoned = Arc::new(AtomicUsize::new(0));
+    let activated = Arc::new(Atomic::<usize>::new(0));
+    let abandoned = Arc::new(Atomic::<usize>::new(0));
     let permit = AdapterReservation::new(
         Box::new(()),
         {
             let activated = Arc::clone(&activated);
             move |_| {
-                activated.fetch_add(1, Ordering::SeqCst);
+                activated.seq_cst().fetch_add(1);
             }
         },
         {
             let abandoned = Arc::clone(&abandoned);
             move || {
-                abandoned.fetch_add(1, Ordering::SeqCst);
+                abandoned.seq_cst().fetch_add(1);
             }
         },
     )
@@ -643,8 +641,8 @@ fn test_stop_after_commit_prevents_child_activation() {
     assert_eq!(error.reason, AdapterErrorKind::Stopped);
     drop(error.payload);
 
-    assert_eq!(activated.load(Ordering::SeqCst), 0);
-    assert_eq!(abandoned.load(Ordering::SeqCst), 1);
+    assert_eq!(activated.load_seq_cst(), 0);
+    assert_eq!(abandoned.load_seq_cst(), 1);
     assert!(matches!(control.snapshot().stop, Some(stop) if stop.reason == StopReason::UserCancelled));
     task.confirm_input_release(ChildRelease {
         operation_id: id,

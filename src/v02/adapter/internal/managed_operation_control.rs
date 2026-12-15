@@ -293,8 +293,7 @@ fn poll_managed_fact<V: Clone>(
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::Atomic;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -346,7 +345,7 @@ mod tests {
         }
     }
 
-    struct WakeCount(AtomicUsize);
+    struct WakeCount(Atomic<usize>);
 
     impl Wake for WakeCount {
         fn wake(self: Arc<Self>) {
@@ -354,7 +353,7 @@ mod tests {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -425,7 +424,7 @@ mod tests {
         let (_operation, control) = make_control();
         let id = control.snapshot().operation_id;
         let other_id = OperationId::new_unique();
-        let wake_count = Arc::new(WakeCount(AtomicUsize::new(0)));
+        let wake_count = Arc::new(WakeCount(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake_count));
         let mut cx = Context::from_waker(&waker);
 
@@ -438,7 +437,7 @@ mod tests {
         };
         assert!(!control.publish_outcome(wrong_outcome));
         assert!(!control.snapshot().input_released);
-        assert_eq!(wake_count.0.load(Ordering::SeqCst), 0);
+        assert_eq!(wake_count.0.load_seq_cst(), 0);
 
         let outcome = ChildOutcomeSummary {
             operation_id: id,
@@ -448,7 +447,7 @@ mod tests {
         assert!(control.publish_outcome(outcome.clone()));
         assert!(!control.publish_outcome(outcome.clone()));
         assert_eq!(control.poll_outcome(&mut cx), Poll::Ready(outcome));
-        assert_eq!(wake_count.0.load(Ordering::SeqCst), 1);
+        assert_eq!(wake_count.0.load_seq_cst(), 1);
 
         assert!(!control.confirm_input_release(ChildRelease {
             operation_id: other_id,
@@ -466,7 +465,7 @@ mod tests {
             Poll::Pending => panic!("confirmed release should be ready"),
         }
         assert!(control.snapshot().input_released);
-        assert_eq!(wake_count.0.load(Ordering::SeqCst), 2);
+        assert_eq!(wake_count.0.load_seq_cst(), 2);
     }
 
     #[test]
@@ -519,18 +518,18 @@ mod tests {
     fn test_managed_control_settlement_waits_for_core_publication() {
         let (operation, control) = make_control();
         let id = operation.id();
-        let wake_count = Arc::new(WakeCount(AtomicUsize::new(0)));
+        let wake_count = Arc::new(WakeCount(Atomic::<usize>::new(0)));
         let waker = Waker::from(Arc::clone(&wake_count));
         let mut cx = Context::from_waker(&waker);
 
         assert!(control.poll_settlement(&mut cx).is_pending());
-        assert_eq!(wake_count.0.load(Ordering::SeqCst), 0);
+        assert_eq!(wake_count.0.load_seq_cst(), 0);
         let report = operation.publish_settlement(settlement(id)).unwrap();
         assert!(control.poll_settlement(&mut cx).is_ready());
-        assert_eq!(wake_count.0.load(Ordering::SeqCst), 0);
+        assert_eq!(wake_count.0.load_seq_cst(), 0);
 
         control.settlement_published();
-        assert_eq!(wake_count.0.load(Ordering::SeqCst), 1);
+        assert_eq!(wake_count.0.load_seq_cst(), 1);
         match control.poll_settlement(&mut cx) {
             Poll::Ready(published) => assert!(Arc::ptr_eq(&published, &report)),
             Poll::Pending => panic!("published settlement should be ready"),
