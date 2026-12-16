@@ -33,7 +33,7 @@ Use Rust <!-- rust-version -->1.100.1<!-- /rust-version --> or later; Rust 2024 
 
 ```toml
 [dependencies]
-qubit-operation = "^0.3"
+qubit-operation = "^0.4"
 ```
 
 Create the manager in the application's startup entry point and inject it into the upload service. Request handling submits work and handles the outcome, with a defined path for observing settlement. Stop accepting requests before initiating manager shutdown. Avoid creating and destroying a complete executor set for every request.

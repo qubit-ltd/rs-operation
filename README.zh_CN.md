@@ -17,7 +17,7 @@
 
 ```toml
 [dependencies]
-qubit-operation = "^0.3"
+qubit-operation = "^0.4"
 ```
 
 ## 快速开始

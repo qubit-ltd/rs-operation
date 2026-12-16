@@ -17,7 +17,7 @@ Requires Rust <!-- rust-version -->1.100.1<!-- /rust-version --> or later; the c
 
 ```toml
 [dependencies]
-qubit-operation = "^0.3"
+qubit-operation = "^0.4"
 ```
 
 ## Quick Start

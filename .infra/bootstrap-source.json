@@ -130,10 +130,6 @@
       "executable": true,
       "sha256": "dd9cf2fd7e0071ea6520eacc0e915916f90b605603748c5d25c45c1e5776eb17"
     },
-    ".infra/pages/pages.json": {
-      "executable": false,
-      "sha256": "0c90a5ec467dde3e7ce4d35f7a8c6e3da6991f990da3aeebbcf8be2ad67fb667"
-    },
     ".infra/project_toolchain.py": {
       "executable": false,
       "sha256": "17c52a695580398c625c2a28b4046c554fb7b82513f63d8fabd53080cfd06e72"
