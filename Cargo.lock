@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "qubit-operation"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "qubit-atomic",
  "qubit-budget",
